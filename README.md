@@ -1,4 +1,3 @@
-[README.md](https://github.com/user-attachments/files/35983925/README.md)
 # Server Monitoring Dashboard
 
 Дашборд мониторинга серверов поверх веб-сервера аппаратных мониторов.

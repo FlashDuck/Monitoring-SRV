@@ -1,0 +1,2959 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOC Мониторинг серверов (10–15 узлов)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-primary: #070b14;
+      --bg-tile: #0f1623;
+      --bg-tile-hover: #141d2e;
+      --border-subtle: #1e293b;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      background-color: var(--bg-primary);
+      color: #f3f4f6;
+      font-family: 'Inter', 'Segoe UI', sans-serif;
+      background-image:
+        radial-gradient(circle at 12% 10%, rgba(6, 182, 212, 0.06) 0%, transparent 38%),
+        radial-gradient(circle at 88% 90%, rgba(16, 185, 129, 0.05) 0%, transparent 38%);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    body.no-scroll { overflow: hidden; }
+
+    .font-mono-num {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* NOC-сетка компактных плиток (3-5 колонок) */
+    .noc-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(285px, 1fr));
+      gap: 0.75rem;
+    }
+
+    @media (min-width: 1560px) {
+      .noc-grid:not(.noc-grid-fixed) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    }
+
+    @media (min-width: 1200px) and (max-width: 1559px) {
+      .noc-grid:not(.noc-grid-fixed) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+
+    .noc-grid.noc-grid-fixed {
+      grid-template-columns: repeat(var(--grid-cols, 2), minmax(0, 1fr));
+    }
+
+    @media (max-width: 639px) {
+      .noc-grid.noc-grid-fixed {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    /* Группы серверов */
+    .groups-board {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1rem;
+      align-items: start;
+    }
+
+    @media (min-width: 960px) {
+      .groups-board {
+        grid-template-columns: repeat(var(--group-cols-md, 1), minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 1400px) {
+      .groups-board {
+        grid-template-columns: repeat(var(--group-cols-lg, 1), minmax(0, 1fr));
+      }
+    }
+
+    .group-panel {
+      background: rgba(11, 17, 30, 0.78);
+      border: 1px solid #1e293b;
+      border-radius: 0.85rem;
+      padding: 0.85rem;
+      min-width: 0;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .group-panel.drag-over-group {
+      border-color: #22d3ee;
+      box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.28);
+      transform: scale(1.02);
+    }
+
+    .group-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.4rem 0.5rem;
+      margin-bottom: 0.6rem;
+      border-radius: 0.5rem;
+      background: rgba(7, 11, 20, 0.75);
+    }
+
+    .group-head-content {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .group-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .group-name {
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .group-count {
+      font-size: 0.75rem;
+      font-mono-num;
+      color: #94a3b8;
+    }
+
+    .group-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-shrink: 0;
+    }
+
+    .group-settings-btn {
+      padding: 0.25rem 0.45rem;
+      font-size: 0.7rem;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(71, 85, 105, 0.6);
+      border-radius: 0.4rem;
+      color: #94a3b8;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .group-settings-btn:hover {
+      border-color: #06b6d4;
+      color: #22d3ee;
+    }
+
+    .group-delete-btn {
+      padding: 0.25rem 0.45rem;
+      font-size: 0.7rem;
+      background: rgba(244, 63, 94, 0.8);
+      border: 1px solid rgba(244, 63, 94, 0.5);
+      border-radius: 0.4rem;
+      color: #fff;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .color-picker-wrapper {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.3rem 0.5rem;
+      background: rgba(7, 11, 20, 0.85);
+      border: 1px solid rgba(30, 41, 59, 0.7);
+      border-radius: 0.4rem;
+    }
+
+    .color-input {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: none;
+      border-radius: 0.35rem;
+      cursor: pointer;
+      background: none;
+    }
+
+    .group-select-input {
+      background: rgba(7, 11, 20, 0.85);
+      border: 1px solid rgba(30, 41, 59, 0.7);
+      color: #e2e8f0;
+      font-size: 0.78rem;
+      padding: 0.35rem 0.5rem;
+      border-radius: 0.4rem;
+      min-width: 150px;
+      cursor: pointer;
+    }
+
+    .group-select-input:focus {
+      outline: none;
+      border-color: #06b6d4;
+    }
+
+    .grid-input {
+      background: rgba(7, 11, 20, 0.85);
+      border: 1px solid rgba(30, 41, 59, 0.7);
+      color: #e2e8f0;
+      font-size: 0.78rem;
+      padding: 0.35rem 0.5rem;
+      border-radius: 0.4rem;
+      width: 70px;
+    }
+
+    /* Drag and drop styles */
+    .group-panel.dragging-group {
+      opacity: 0.5;
+      transform: rotate(2deg);
+    }
+
+    .group-panel .drag-handle {
+      color: #64748b;
+      cursor: grab;
+      user-select: none;
+      flex-shrink: 0;
+    }
+
+    .group-panel .drag-handle:hover {
+      color: #22d3ee;
+    }
+
+    .btn-create-group {
+      padding: 0.42rem 0.85rem;
+      background: #0891b2;
+      border: 1px solid #06b6d4;
+      border-radius: 0.5rem;
+      color: #fff;
+      cursor: pointer;
+      font-size: 0.78rem;
+      font-weight: 500;
+    }
+
+    .btn-create-group:hover {
+      background: #22d3ee;
+    }
+
+    .btn-create-group:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .group-edit-form {
+      background: rgba(7, 11, 20, 0.85);
+      border: 1px solid rgba(30, 41, 59, 0.7);
+      border-radius: 0.5rem;
+      padding: 0.75rem;
+      margin-top: 0.5rem;
+    }
+
+    .group-form-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.4rem;
+    }
+
+    .group-form-row:last-child {
+      margin-bottom: 0;
+    }
+
+    .group-form-label {
+      font-size: 0.75rem;
+      color: #94a3b8;
+      min-width: 80px;
+    }
+
+    .badge-color {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      border: 2px solid rgba(255,255,255,0.2);
+    }
+
+    /* Color palettes */
+    .color-cyan { background: #06b6d4; }
+    .color-emerald { background: #10b981; }
+    .color-amber { background: #f59e0b; }
+    .color-rose { background: #f43f5e; }
+    .color-indigo { background: #6366f1; }
+    .color-purple { background: #a855f7; }
+    .color-gray { background: #64748b; }
+
+    .modal-tab.active {
+      color: #22d3ee;
+      border-bottom-color: #06b6d4;
+    }
+
+    .group-panel.active-tile {
+      border-color: #06b6d4;
+      box-shadow: 0 0 0 1px rgba(6, 182, 212, 0.35), 0 8px 20px -4px rgba(0, 0, 0, 0.6);
+    }
+
+    /* Scrollbar for group content */
+    .group-content {
+      max-height: calc(100vh - 200px);
+      overflow-y: auto;
+    }
+
+    .group-content::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    .group-content::-webkit-scrollbar-track {
+      background: rgba(7, 11, 20, 0.5);
+      border-radius: 3px;
+    }
+
+    .group-content::-webkit-scrollbar-thumb {
+      background: #1e293b;
+      border-radius: 3px;
+    }
+
+    .group-content::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+
+    .empty-group {
+      text-align: center;
+      padding: 3rem 1.5rem;
+      color: #64748b;
+      font-size: 0.85rem;
+    }
+
+    .empty-group .icon {
+      font-size: 2rem;
+      margin-bottom: 0.5rem;
+    }
+
+    /* Group color gradient backgrounds */
+    .group-panel[data-color="cyan"] {
+      border-top: 3px solid rgba(6, 182, 212, 0.6);
+    }
+    .group-panel[data-color="emerald"] {
+      border-top: 3px solid rgba(16, 185, 129, 0.6);
+    }
+    .group-panel[data-color="amber"] {
+      border-top: 3px solid rgba(245, 158, 11, 0.6);
+    }
+    .group-panel[data-color="rose"] {
+      border-top: 3px solid rgba(244, 63, 94, 0.6);
+    }
+    .group-panel[data-color="indigo"] {
+      border-top: 3px solid rgba(99, 102, 241, 0.6);
+    }
+    .group-panel[data-color="purple"] {
+      border-top: 3px solid rgba(168, 85, 247, 0.6);
+    }
+    .group-panel[data-color="gray"] {
+      border-top: 3px solid rgba(100, 116, 139, 0.6);
+    }
+
+    /* Stats in group header */
+    .group-stats {
+      display: flex;
+      gap: 1rem;
+      flex: 1;
+      justify-content: flex-end;
+    }
+
+    .group-stat-item {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.75rem;
+      font-mono-num;
+    }
+
+    .group-stat-item .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    .group-stat-item .dot.good {
+      background: #10b981;
+    }
+
+    .group-stat-item .dot.warning {
+      background: #f59e0b;
+    }
+
+    .group-stat-item .dot.critical {
+      background: #f43f5e;
+    }
+
+    .group-stat-item .text {
+      color: #94a3b8;
+    }
+
+    .group-stat-item .dot.offline {
+      background: #64748b;
+    }
+
+    .group-meta-text {
+      font-size: 0.7rem;
+      color: #64748b;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+    }
+
+    .group-drag-btn {
+      color: #64748b;
+      cursor: grab;
+      font-size: 0.9rem;
+    }
+
+    .group-drag-btn:hover {
+      color: #94a3b8;
+    }
+
+    .group-drag-btn:active {
+      cursor: grabbing;
+    }
+
+    .group-drag-btn span:hover {
+      color: #22d3ee;
+    }
+
+    .add-server-form-select {
+      flex: 1;
+      min-width: 140px;
+      padding: 0.42rem 0.65rem;
+      background: #070b14;
+      border: 1px solid #334155;
+      border-radius: 0.5rem;
+      color: #f8fafc;
+      font-size: 0.78rem;
+    }
+
+    .add-server-form-select:focus {
+      outline: none;
+      border-color: #06b6d4;
+    }
+
+    .group-list-item {
+      padding: 0.5rem 0.6rem;
+      border-radius: 0.4rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      transition: background 0.15s ease;
+    }
+
+    .group-list-item:hover {
+      background: rgba(30, 41, 59, 0.6);
+    }
+
+    .group-list-item.active {
+      background: rgba(6, 182, 212, 0.15);
+    }
+
+    .group-list-item .dot-color {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .group-list-item .group-name {
+      flex: 1;
+      font-size: 0.8rem;
+      color: #e2e8f0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .group-list-item .group-count {
+      font-size: 0.7rem;
+      color: #94a3b8;
+      font-mono-num;
+    }
+
+    /* Small badge for group in server list */
+    .server-group-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 0.65rem;
+      font-weight: 500;
+      margin-left: 0.5rem;
+    }
+
+    .server-group-badge .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      margin-right: 0.4rem;
+    }
+
+    @media (min-width: 1200px) {
+      .groups-board {
+        grid-template-columns: repeat(var(--group-cols-md, 1), minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 1600px) {
+      .groups-board {
+        grid-template-columns: repeat(var(--group-cols-lg, 1), minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 2000px) {
+      .groups-board {
+        grid-template-columns: repeat(var(--group-cols-xl, 1), minmax(0, 1fr));
+      }
+    }
+
+    .modal-tab {
+      padding: 0.45rem 0.9rem;
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: #94a3b8;
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .modal-tab:hover {
+      color: #e2e8f0;
+    }
+
+    .modal-tab.active {
+      color: #22d3ee;
+      border-bottom-color: #06b6d4;
+    }
+
+    .modal-tab-icon {
+      margin-right: 0.4rem;
+      font-size: 0.9rem;
+    }
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.6rem;
+      padding-bottom: 0.65rem;
+      margin-bottom: 0.75rem;
+      border-bottom: 1px solid rgba(30, 41, 59, 0.85);
+    }
+
+    .noc-tile {
+      background-color: var(--bg-tile);
+      border: 1px solid var(--border-subtle);
+      border-radius: 0.7rem;
+      padding: 0.75rem 0.85rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      cursor: pointer;
+      position: relative;
+      min-width: 0;
+      transition: transform 0.14s ease, border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, opacity 0.15s ease;
+    }
+
+    .grid-compact .noc-tile {
+      padding: 0.55rem 0.65rem;
+      gap: 0.4rem;
+    }
+    .grid-compact .tile-metric-box {
+      padding: 0.25rem 0.4rem;
+    }
+    .grid-compact .tile-metric-val {
+      font-size: 0.85rem;
+    }
+
+    .noc-tile:hover {
+      background-color: var(--bg-tile-hover);
+      border-color: #334155;
+      transform: translateY(-1px);
+    }
+
+    .noc-tile.dragging {
+      opacity: 0.45;
+      transform: scale(0.98);
+      border-color: #06b6d4;
+    }
+
+    .noc-tile.drag-over {
+      border-color: #22d3ee;
+      box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.35);
+    }
+
+    .noc-tile.status-good { border-top: 3px solid #10b981; }
+    .noc-tile.status-warning {
+      border-top: 3px solid #f59e0b;
+      background-image: linear-gradient(180deg, rgba(245, 158, 11, 0.07) 0%, transparent 55%);
+    }
+    .noc-tile.status-critical {
+      border-top: 3px solid #f43f5e;
+      border-color: rgba(244, 63, 94, 0.45);
+      background-image: linear-gradient(180deg, rgba(244, 63, 94, 0.11) 0%, transparent 60%);
+      animation: crit-pulse 2.2s infinite ease-in-out;
+    }
+    .noc-tile.status-offline {
+      border-top: 3px solid #475569;
+      opacity: 0.82;
+    }
+    .noc-tile.active-tile {
+      border-color: #06b6d4;
+      box-shadow: 0 0 0 1px rgba(6, 182, 212, 0.35), 0 8px 20px -4px rgba(0, 0, 0, 0.6);
+    }
+
+    @keyframes crit-pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.25); }
+      50% { box-shadow: 0 0 14px 1px rgba(244, 63, 94, 0.22); }
+    }
+
+    .tile-metrics {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.4rem;
+    }
+
+    .tile-metric-box {
+      background: rgba(7, 11, 20, 0.72);
+      border: 1px solid rgba(30, 41, 59, 0.85);
+      border-radius: 0.45rem;
+      padding: 0.35rem 0.5rem;
+    }
+
+    .tile-metric-label {
+      font-size: 0.6rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #94a3b8;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 4px;
+    }
+    .tile-metric-label span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tile-metric-val .unit { font-size: 0.6rem; font-weight: 500; color: #94a3b8; margin-left: 2px; }
+
+    .tile-metric-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 0.95rem;
+      font-weight: 700;
+      line-height: 1.25;
+      color: #f8fafc;
+      margin-top: 1px;
+    }
+
+    .tile-bar {
+      height: 3px;
+      background: #1e293b;
+      border-radius: 9999px;
+      overflow: hidden;
+      margin-top: 3px;
+    }
+    .tile-bar > i {
+      display: block;
+      height: 100%;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, #06b6d4, #10b981);
+      transition: width 0.35s ease;
+    }
+    .tile-bar.warn > i { background: #f59e0b; }
+    .tile-bar.crit > i { background: #f43f5e; }
+
+    .tile-pins {
+      grid-column: 1 / -1;
+      background: rgba(7, 11, 20, 0.72);
+      border: 1px solid rgba(30, 41, 59, 0.85);
+      border-radius: 0.45rem;
+      padding: 0.3rem 0.5rem 0.35rem;
+      margin-top: 0.4rem;
+    }
+    .tile-pin-head {
+      font-size: 0.58rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #64748b;
+      margin-bottom: 2px;
+    }
+    .tile-pin-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      line-height: 1.55;
+    }
+    .tile-pin-row .pin-name {
+      font-size: 0.62rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: #94a3b8;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tile-pin-row .pin-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: #f1f5f9;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .tile-pin-row .pin-val .unit { font-size: 0.58rem; font-weight: 500; color: #64748b; margin-left: 2px; }
+    .tile-pin-row .pin-val.temp-ok { color: #67e8f9; }
+    .tile-pin-row .pin-val.temp-warn { color: #fbbf24; }
+    .tile-pin-row .pin-val.temp-crit { color: #fb7185; }
+    .tile-pins .pin-dev {
+      font-size: 0.6rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #e2e8f0;
+      background: rgba(30, 41, 59, 0.7);
+      border-radius: 0.3rem;
+      padding: 0.15rem 0.4rem;
+      margin: 0.3rem 0 0.1rem;
+    }
+    .tile-pins .pin-dev:first-of-type { margin-top: 0.1rem; }
+    .tile-pins .tile-bar { margin: 1px 0 4px; }
+
+    .server-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #64748b;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .server-dot.good { background: #10b981; box-shadow: 0 0 7px rgba(16, 185, 129, 0.8); }
+    .server-dot.warning { background: #f59e0b; box-shadow: 0 0 7px rgba(245, 158, 11, 0.75); }
+    .server-dot.critical { background: #f43f5e; box-shadow: 0 0 8px rgba(244, 63, 94, 0.85); }
+    .server-dot.offline { background: #475569; }
+
+    /* Выпадающая лента инцидентов */
+    .incident-popover {
+      display: none;
+      position: absolute;
+      top: calc(100% + 0.4rem);
+      right: 0;
+      width: min(440px, 92vw);
+      max-height: 380px;
+      background: #0f1623;
+      border: 1px solid #334155;
+      border-radius: 0.75rem;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.8);
+      z-index: 120;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .incident-popover.open { display: flex; }
+
+    /* Выезжающая боковая шторка деталей сервера */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 7, 18, 0.65);
+      backdrop-filter: blur(2px);
+      z-index: 90;
+      display: none;
+    }
+    .drawer-backdrop.open { display: block; }
+
+    .detail-drawer {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: 100%;
+      max-width: 680px;
+      background: #0d1320;
+      border-left: 1px solid #1e293b;
+      z-index: 95;
+      transform: translateX(100%);
+      transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+      display: flex;
+      flex-direction: column;
+      box-shadow: -12px 0 35px rgba(0, 0, 0, 0.7);
+    }
+    .detail-drawer.open { transform: translateX(0); }
+
+    .component-head {
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #38bdf8;
+      margin-top: 0.75rem;
+      margin-bottom: 0.35rem;
+    }
+
+    .device-head {
+      font-size: 0.64rem;
+      font-weight: 600;
+      color: #94a3b8;
+      background: #0b1120;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 0.18rem 0.5rem;
+      margin: 0.5rem 0 0.3rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .component-head + .device-head { margin-top: 0.15rem; }
+    .device-head:first-of-type { margin-top: 0.15rem; }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+      gap: 0.45rem;
+    }
+
+    .card {
+      background: rgba(7, 11, 20, 0.85);
+      border: 1px solid #1e293b;
+      border-radius: 0.45rem;
+      padding: 0.45rem 0.6rem;
+      position: relative;
+    }
+
+    .card .pin-btn {
+      position: absolute;
+      top: 3px;
+      right: 4px;
+      font-size: 0.7rem;
+      line-height: 1;
+      padding: 2px;
+      background: none;
+      border: 0;
+      cursor: pointer;
+      opacity: 0.28;
+      filter: grayscale(1);
+    }
+    .card .pin-btn:hover { opacity: 1; filter: none; }
+    .card .pin-btn.on { opacity: 1; filter: none; }
+    .card .label { padding-right: 14px; }
+
+    .card .label {
+      font-size: 0.6rem;
+      text-transform: uppercase;
+      color: #94a3b8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 0.15rem;
+    }
+
+    .card .value {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 0.98rem;
+      font-weight: 600;
+      color: #f1f5f9;
+    }
+
+    .card .value.temp-warn { color: #fbbf24; }
+    .card .value.temp-crit { color: #fb7185; }
+    .card .unit { font-size: 0.65rem; font-weight: 400; color: #64748b; margin-left: 2px; }
+    .card .bar { margin-top: 4px; height: 3px; background: #1e293b; border-radius: 9999px; overflow: hidden; }
+    .card .bar > i { display: block; height: 100%; background: linear-gradient(90deg, #06b6d4, #10b981); }
+
+    .server-select { position: relative; display: inline-block; }
+    .server-selectBtn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.38rem 0.7rem;
+      border: 1px solid #334155;
+      border-radius: 0.5rem;
+      background: #0f1623;
+      color: #e2e8f0;
+      cursor: pointer;
+      font-size: 0.78rem;
+      font-family: 'JetBrains Mono', monospace;
+      max-width: 200px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .server-selectBtn:hover { border-color: #06b6d4; }
+    .server-selectList {
+      display: none;
+      position: absolute;
+      top: calc(100% + 0.35rem);
+      left: 0;
+      min-width: 240px;
+      background: #0f1623;
+      border: 1px solid #334155;
+      border-radius: 0.6rem;
+      padding: 0.35rem;
+      max-height: 300px;
+      overflow-y: auto;
+      z-index: 100;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.75);
+    }
+    .server-selectList.open { display: block; }
+    .server-selectList .item { padding: 0.4rem 0.6rem; border-radius: 0.4rem; cursor: pointer; }
+    .server-selectList .item:hover { background: #1e293b; }
+    .server-selectList .item.active { background: rgba(6, 182, 212, 0.16); }
+    .server-selectList .item .name { font-size: 0.78rem; font-weight: 500; color: #f8fafc; }
+    .server-selectList .item .host { font-size: 0.68rem; font-family: 'JetBrains Mono', monospace; color: #94a3b8; }
+
+    /* Модалка настроек */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 7, 18, 0.82);
+      backdrop-filter: blur(4px);
+      z-index: 1000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+    }
+    .overlay.active { display: flex; }
+
+    .modal {
+      background: #0f1623;
+      border: 1px solid #334155;
+      border-radius: 0.85rem;
+      width: 100%;
+      max-width: 860px;
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .modal-header {
+      padding: 0.85rem 1.2rem;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    .modal-header h2 { font-size: 0.98rem; font-weight: 600; color: #f8fafc; }
+    .modal-close { background: none; border: none; color: #94a3b8; font-size: 1.4rem; line-height: 1; cursor: pointer; }
+    .modal-tabs {
+      display: flex;
+      gap: 0.4rem;
+      padding: 0.55rem 1.2rem 0;
+      border-bottom: 1px solid #1e293b;
+      background: rgba(7, 11, 20, 0.45);
+    }
+    .modal-tab {
+      padding: 0.45rem 0.9rem;
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: #94a3b8;
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+    .modal-tab:hover { color: #e2e8f0; }
+    .modal-tab.active {
+      color: #22d3ee;
+      border-bottom-color: #06b6d4;
+    }
+    .modal-body { padding: 1.1rem 1.2rem; overflow-y: auto; flex: 1; }
+    .modal-footer { padding: 0.8rem 1.2rem; border-top: 1px solid #1e293b; display: flex; justify-content: flex-end; gap: 0.6rem; }
+
+    .settings-input, .settings-select {
+      background: #070b14;
+      border: 1px solid #334155;
+      border-radius: 0.5rem;
+      color: #f8fafc;
+      font-size: 0.78rem;
+      padding: 0.4rem 0.65rem;
+    }
+    .settings-input:focus, .settings-select:focus {
+      outline: none;
+      border-color: #06b6d4;
+    }
+    .group-card-settings {
+      border: 1px solid #1e293b;
+      background: rgba(7, 11, 20, 0.62);
+      border-radius: 0.65rem;
+      padding: 0.75rem;
+      margin-bottom: 0.65rem;
+    }
+
+    .btn-cancel { padding: 0.42rem 0.85rem; background: #1e293b; border: 1px solid #334155; border-radius: 0.5rem; color: #e2e8f0; cursor: pointer; font-size: 0.78rem; }
+    .btn-cancel:hover { background: #334155; }
+    .btn-save { padding: 0.42rem 0.9rem; background: #0891b2; border: 1px solid #06b6d4; border-radius: 0.5rem; color: #fff; cursor: pointer; font-size: 0.78rem; font-weight: 500; }
+
+    .settings-section { margin-bottom: 0.85rem; }
+    .settings-section .label { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #94a3b8; margin-bottom: 0.35rem; display: block; }
+
+    /* Сворачиваемые блоки серверов и категорий в настройках */
+    .srv-accordion {
+      border: 1px solid #1e293b;
+      background: rgba(7, 11, 20, 0.55);
+      border-radius: 0.65rem;
+      margin-bottom: 0.7rem;
+      overflow: hidden;
+    }
+    .srv-accordion-head {
+      padding: 0.6rem 0.8rem;
+      background: rgba(15, 22, 35, 0.9);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      cursor: pointer;
+      user-select: none;
+    }
+    .srv-accordion-head:hover { background: rgba(30, 41, 59, 0.65); }
+    .srv-accordion-body { padding: 0.65rem 0.8rem; border-top: 1px solid #1e293b; }
+    .srv-accordion-body.collapsed { display: none; }
+
+    .comp-accordion {
+      border: 1px solid rgba(30, 41, 59, 0.85);
+      background: rgba(9, 14, 26, 0.75);
+      border-radius: 0.5rem;
+      margin-bottom: 0.45rem;
+      overflow: hidden;
+    }
+    .comp-accordion-head {
+      padding: 0.42rem 0.65rem;
+      background: rgba(15, 23, 42, 0.75);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      cursor: pointer;
+      user-select: none;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: #cbd5e1;
+    }
+    .comp-accordion-head:hover { background: rgba(30, 41, 59, 0.55); }
+    .comp-accordion-body { padding: 0.4rem 0.5rem; border-top: 1px solid rgba(30, 41, 59, 0.65); }
+    .comp-accordion-body.collapsed { display: none; }
+
+    .chev {
+      display: inline-block;
+      transition: transform 0.16s ease;
+      font-size: 0.7rem;
+      color: #94a3b8;
+    }
+    .chev.rotated { transform: rotate(-90deg); }
+
+    .add-server-form { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+    .add-server-form input, .add-server-form-select, .bulk-textarea {
+      background: #070b14;
+      border: 1px solid #334155;
+      border-radius: 0.5rem;
+      color: #f8fafc;
+      font-size: 0.78rem;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .add-server-form input { flex: 1; min-width: 170px; padding: 0.42rem 0.65rem; }
+    .add-server-form-select, .group-select-input, .grid-input {
+      padding: 0.42rem 0.65rem;
+      min-width: 140px;
+    }
+    .add-server-form button, .btn-emerald { padding: 0.42rem 0.85rem; background: #059669; border: 1px solid #10b981; border-radius: 0.5rem; color: #fff; cursor: pointer; font-size: 0.78rem; font-weight: 500; }
+
+    .sensor-picker { display: flex; flex-direction: column; gap: 0.22rem; }
+    .sensor-row-input { display: flex; align-items: center; gap: 0.5rem; padding: 0.28rem 0.5rem; border-radius: 0.35rem; background: rgba(7, 11, 20, 0.45); cursor: pointer; }
+    .sensor-row-input:hover { background: #1e293b; }
+    .sensor-row-input.selected { background: rgba(6, 182, 212, 0.14); }
+    .sensor-row-input input[type="checkbox"] { width: 14px; height: 14px; accent-color: #06b6d4; cursor: pointer; }
+    .sensor-row-input .label { margin: 0; text-transform: none; letter-spacing: normal; font-size: 0.75rem; font-weight: 400; color: #f8fafc; }
+    .sensor-row-input .label.sub { color: #94a3b8; font-size: 0.68rem; font-family: 'JetBrains Mono', monospace; margin-left: auto; }
+
+    .empty { text-align: center; padding: 1.5rem 1rem; color: #64748b; font-size: 0.85rem; background: rgba(7, 11, 20, 0.45); border: 1px dashed #1e293b; border-radius: 0.5rem; }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #070b14; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
+  </style>
+</head>
+<body class="flex flex-col">
+
+  <!-- Компактная верхняя панель NOC -->
+  <header class="header sticky top-0 z-30 border-b border-slate-800/90 bg-[#070b14]/95 backdrop-blur-md">
+    <div class="max-w-[1920px] mx-auto px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      
+      <!-- Левая часть: логотип и сводка по парку -->
+      <div class="flex items-center gap-3 flex-wrap">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="font-bold text-sm sm:text-base tracking-tight text-white leading-tight">NOC Мониторинг</h1>
+            <p class="sub text-[11px] text-slate-400 font-mono-num" id="statusLine">Инициализация…</p>
+          </div>
+        </div>
+
+        <div class="hidden md:flex items-center gap-1.5 text-xs font-mono-num">
+          <span class="px-2 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+            Онлайн: <strong id="badge-online">0/0</strong>
+          </span>
+          <span class="px-2 py-1 rounded-md bg-amber-500/10 border border-amber-500/20 text-amber-400">
+            Нагрев ≥65°: <strong id="badge-warn">0</strong>
+          </span>
+          <span class="px-2 py-1 rounded-md bg-rose-500/10 border border-rose-500/20 text-rose-400">
+            Крит ≥80°: <strong id="badge-crit">0</strong>
+          </span>
+          <span class="px-2 py-1 rounded-md bg-slate-800/80 border border-slate-700 text-cyan-300">
+            Пик: <strong id="badge-peak">—</strong>
+          </span>
+        </div>
+      </div>
+
+      <!-- Правая часть: поиск, фильтры, сортировка, журнал событий, настройки -->
+      <div class="flex flex-wrap items-center gap-2 relative">
+        <input
+          type="text"
+          id="nocSearch"
+          placeholder="Поиск узла…"
+          class="bg-[#0f1623] border border-slate-700 focus:border-cyan-500 rounded-lg px-2.5 py-1.5 text-xs font-mono-num text-slate-100 placeholder-slate-500 focus:outline-none w-32 sm:w-40"
+        />
+
+        <div class="inline-flex rounded-lg bg-[#0f1623] p-0.5 border border-slate-800 text-xs">
+          <button type="button" data-filter="all" class="noc-filter-btn px-2 py-1 rounded-md font-medium bg-cyan-500/20 text-cyan-300 cursor-pointer">Все</button>
+          <button type="button" data-filter="alert" class="noc-filter-btn px-2 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200 cursor-pointer">Тревога</button>
+          <button type="button" data-filter="offline" class="noc-filter-btn px-2 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200 cursor-pointer">Офлайн</button>
+        </div>
+
+        <select id="nocSort" class="bg-[#0f1623] border border-slate-700 text-slate-200 text-xs rounded-lg px-2 py-1.5 font-mono-num focus:outline-none focus:border-cyan-500 cursor-pointer">
+          <option value="default">Порядок (Drag&Drop)</option>
+          <option value="temp_desc">Сначала горячие °C</option>
+          <option value="cpu_desc">Сначала нагрузка CPU</option>
+          <option value="name_asc">По имени (А–Я)</option>
+        </select>
+
+        <div class="server-select hidden xl:inline-block" id="serverSelectWrap">
+          <button type="button" class="server-selectBtn" id="serverSelectBtn">localhost:8085 <span class="caret">▼</span></button>
+          <div class="server-selectList" id="serverSelectList"></div>
+        </div>
+
+        <div class="inline-flex rounded-lg bg-[#0f1623] p-0.5 border border-slate-800 text-xs">
+          <button type="button" data-interval="2000" class="interval-btn px-2 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200 cursor-pointer">2с</button>
+          <button type="button" data-interval="5000" class="interval-btn px-2 py-1 rounded-md font-medium bg-cyan-500/20 text-cyan-300 cursor-pointer">5с</button>
+          <button type="button" data-interval="0" class="interval-btn px-2 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200 cursor-pointer">Пауза</button>
+        </div>
+
+        <!-- Кнопка ленты инцидентов -->
+        <button type="button" id="incidentBtn" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer">
+          <span>Журнал</span>
+          <span id="incidentCountBadge" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono-num bg-cyan-500/20 text-cyan-300">0</span>
+        </button>
+
+        <button type="button" class="refresh-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer" id="refreshBtn" title="Обновить сейчас">↻</button>
+
+        <button type="button" id="openSettingsBtn" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 cursor-pointer">
+          ⚙ Настройки
+        </button>
+
+        <!-- Выпадающая лента инцидентов -->
+        <div class="incident-popover" id="incidentPopover">
+          <div class="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between bg-[#090e1a]">
+            <span class="text-xs font-semibold text-white">Лента инцидентов за сессию</span>
+            <button type="button" id="clearIncidentsBtn" class="text-[11px] text-slate-400 hover:text-rose-400 cursor-pointer">Очистить</button>
+          </div>
+          <div id="incidentList" class="p-2.5 overflow-y-auto space-y-1.5 text-xs font-mono-num flex-1">
+            <div class="text-slate-500 text-center py-6">Событий пока нет</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Основная рабочая область: сетка и группы NOC-плиток -->
+  <main class="main flex-1 max-w-[1920px] w-full mx-auto px-3 sm:px-5 py-3.5" id="main">
+    <div id="initialState" class="hidden empty">Выберите или добавьте сервер для мониторинга</div>
+    <div id="boardContainer"></div>
+  </main>
+
+  <!-- Боковая шторка деталей сервера -->
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="detail-drawer" id="detailDrawer" aria-hidden="true">
+    <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3 bg-[#090e1a]">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <span id="drawerDot" class="server-dot good"></span>
+          <h2 id="drawerTitle" class="text-base font-bold text-white truncate">—</h2>
+          <button type="button" id="drawerRenameBtn" class="text-xs text-slate-400 hover:text-cyan-400 px-1.5 py-0.5 rounded hover:bg-slate-800 cursor-pointer" title="Переименовать сервер">✎</button>
+        </div>
+        <p id="drawerMeta" class="text-xs font-mono-num text-slate-400 mt-0.5">—</p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" id="drawerSettingsBtn" class="px-2.5 py-1 rounded-md text-xs bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 cursor-pointer">Фильтр датчиков</button>
+        <button type="button" id="drawerCloseBtn" class="w-8 h-8 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-lg cursor-pointer" title="Закрыть (Esc)">×</button>
+      </div>
+    </div>
+
+    <div class="px-4 py-2.5 border-b border-slate-800/70 bg-[#090e1a]">
+      <input type="search" id="drawerSearch" placeholder="Поиск: температура, WDC, network, core… 📌 = на главной" autocomplete="off"
+        class="w-full bg-[#0b1120] border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-cyan-600 outline-none" />
+    </div>
+
+    <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="bg-[#090e1a] border border-slate-800 rounded-xl p-3">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-xs font-semibold text-slate-200">Температуры (°C)</span>
+            <span class="text-[10px] font-mono-num text-cyan-400">CPU / GPU / Диск</span>
+          </div>
+          <div class="h-[140px]">
+            <canvas id="drawerTempChart"></canvas>
+          </div>
+        </div>
+        <div class="bg-[#090e1a] border border-slate-800 rounded-xl p-3">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-xs font-semibold text-slate-200">Нагрузка (%)</span>
+            <span class="text-[10px] font-mono-num text-emerald-400">CPU / RAM</span>
+          </div>
+          <div class="h-[140px]">
+            <canvas id="drawerLoadChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div id="drawerSensorsBody"></div>
+    </div>
+  </aside>
+
+  <!-- Модальное окно настроек -->
+  <div class="overlay" id="overlay">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2>Настройки мониторинга</h2>
+        <div class="flex items-center gap-2">
+          <button type="button" id="exportJsonBtn" class="btn-cancel" style="padding:0.28rem 0.65rem;font-size:0.72rem;">↓ Экспорт JSON</button>
+          <button type="button" id="importJsonBtn" class="btn-cancel" style="padding:0.28rem 0.65rem;font-size:0.72rem;">↑ Импорт JSON</button>
+          <input type="file" id="importJsonFile" accept=".json,application/json" class="hidden" />
+          <button type="button" class="modal-close" id="closeBtn" aria-label="Закрыть">×</button>
+        </div>
+      </div>
+      <div class="modal-tabs" id="modalTabs">
+        <button type="button" class="modal-tab active" data-modal-tab="servers">Узлы и датчики</button>
+        <button type="button" class="modal-tab" data-modal-tab="layout">Группы и сетка</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn-cancel" id="cancelBtn">Отмена</button>
+        <button type="button" class="btn-save" id="saveBtn">Сохранить</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const LS = {
+      servers: 'monitor_servers_v8',
+      selection: 'monitor_selection_v8',
+      groups: 'monitor_groups_v8',
+      grid: 'monitor_grid_v8',
+      pins: 'monitor_pins_v8'
+    };
+    const DEFAULT_HOST = '127.0.0.1:8085';
+    const DEFAULT_NAME = 'Основной сервер';
+
+    const GROUP_COLORS = {
+      cyan:    { dot: 'bg-cyan-400',    badge: 'text-cyan-300 bg-cyan-500/15 border-cyan-500/35',       border: 'border-t-2 border-t-cyan-500/70' },
+      emerald: { dot: 'bg-emerald-400', badge: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/35', border: 'border-t-2 border-t-emerald-500/70' },
+      amber:   { dot: 'bg-amber-400',   badge: 'text-amber-300 bg-amber-500/15 border-amber-500/35',     border: 'border-t-2 border-t-amber-500/70' },
+      indigo:  { dot: 'bg-indigo-400',  badge: 'text-indigo-300 bg-indigo-500/15 border-indigo-500/35',  border: 'border-t-2 border-t-indigo-500/70' },
+      purple:  { dot: 'bg-purple-400',  badge: 'text-purple-300 bg-purple-500/15 border-purple-500/35',  border: 'border-t-2 border-t-purple-500/70' },
+      rose:    { dot: 'bg-rose-400',    badge: 'text-rose-300 bg-rose-500/15 border-rose-500/30',        border: 'border-t-2 border-t-rose-500/70' },
+      gray:    { dot: 'bg-slate-400',   badge: 'text-slate-300 bg-slate-500/15 border-slate-500/35',      border: 'border-t-2 border-t-slate-500/70' }
+    };
+
+    let state = {
+      servers: [{ host: DEFAULT_HOST, name: DEFAULT_NAME, groupId: '' }],
+      groups: [], // { id, name, cols: 'auto'|1..6, color: 'cyan'|... }
+      gridSettings: {
+        defaultCols: 'auto', // 'auto' | 1..6
+        groupCols: 'auto',   // 'auto' | 1..4
+        compact: false
+      },
+      selection: {},
+      pins: {}, // sensorKey -> true: датчик показан плиткой на главной карточке сервера
+      sensorsByHost: {},
+      historyByHost: {},
+      lastSeenByHost: {}, // host -> timestamp (ms) последнего успешного ответа
+      lastStatusByHost: {}, // host -> 'good'|'warning'|'critical'|'offline'
+      currentHost: DEFAULT_HOST
+    };
+
+    // Состояние модалки настроек
+    let modalActiveTab = 'servers'; // 'servers' | 'layout'
+    let modalFocusHost = null;
+    const collapsedServers = new Set(); // host, если свёрнут
+    const collapsedComps = new Set();   // `${host}|${compType}`, если свёрнут
+
+    function escHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // Лента инцидентов за сессию
+    const incidents = [];
+    let nowTick = Date.now();
+
+    let nocFilter = 'all';
+    let nocSearch = '';
+    let nocSort = 'default';
+    let autoRefreshMs = 5000;
+    let refreshTimer = null;
+    let tickTimer = null;
+    let isDrawerOpen = false;
+    let drawerSearchQ = '';
+    let draggedHost = null;
+    let draggedGroupId = null;
+    const MAX_HISTORY = 20;
+
+    // ===== Лента инцидентов =====
+    function logIncident(level, host, message) {
+      const srv = state.servers.find(s => s.host === host);
+      const label = srv ? (srv.name || srv.host) : host;
+      const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      incidents.unshift({ time, level, host, label, message });
+      if (incidents.length > 80) incidents.pop();
+      renderIncidents();
+    }
+
+    function renderIncidents() {
+      const badge = document.getElementById('incidentCountBadge');
+      const list = document.getElementById('incidentList');
+      if (badge) badge.textContent = incidents.length;
+      if (!list) return;
+
+      if (incidents.length === 0) {
+        list.innerHTML = `<div class="text-slate-500 text-center py-6">Событий пока нет</div>`;
+        return;
+      }
+
+      const styles = {
+        crit: 'text-rose-400 bg-rose-500/15 border-rose-500/30',
+        warn: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
+        off:  'text-slate-300 bg-slate-700/50 border-slate-600',
+        ok:   'text-emerald-400 bg-emerald-500/15 border-emerald-500/30',
+        info: 'text-cyan-400 bg-cyan-500/15 border-cyan-500/30'
+      };
+
+      list.innerHTML = incidents.map(item => `
+        <div class="p-2 rounded-lg bg-[#090e1a] border border-slate-800/90 flex items-start gap-2">
+          <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${styles[item.level] || styles.info}">${item.time}</span>
+          <div class="min-w-0 flex-1">
+            <div class="text-slate-200"><strong class="text-white">${item.label}</strong>: ${item.message}</div>
+            <div class="text-[10px] text-slate-500">${item.host}</div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function trackStatusTransitions(host, nextStatus, maxTemp) {
+      const prev = state.lastStatusByHost[host];
+      if (!prev) {
+        state.lastStatusByHost[host] = nextStatus;
+        if (nextStatus === 'critical') logIncident('crit', host, `Критическая температура ${maxTemp?.toFixed(1)}°C`);
+        else if (nextStatus === 'warning') logIncident('warn', host, `Повышенная температура ${maxTemp?.toFixed(1)}°C`);
+        else if (nextStatus === 'offline') logIncident('off', host, `Сервер не отвечает`);
+        return;
+      }
+
+      if (prev !== nextStatus) {
+        state.lastStatusByHost[host] = nextStatus;
+        if (nextStatus === 'offline') {
+          logIncident('off', host, `Потеряна связь с узлом`);
+        } else if (prev === 'offline') {
+          logIncident('ok', host, `Восстановлена связь${typeof maxTemp === 'number' ? ` (${maxTemp.toFixed(1)}°C)` : ''}`);
+        } else if (nextStatus === 'critical') {
+          logIncident('crit', host, `CPU/датчик превысил порог — ${maxTemp?.toFixed(1)}°C`);
+        } else if (nextStatus === 'warning') {
+          logIncident('warn', host, `Нагрев выше 65°C — ${maxTemp?.toFixed(1)}°C`);
+        } else if (nextStatus === 'good' && (prev === 'warning' || prev === 'critical')) {
+          logIncident('ok', host, `Температура в норме (${maxTemp?.toFixed(1)}°C)`);
+        }
+      }
+    }
+
+    function formatElapsed(msAgo) {
+      const sec = Math.max(1, Math.floor(msAgo / 1000));
+      if (sec < 60) return `${sec}с`;
+      const min = Math.floor(sec / 60);
+      if (min < 60) return `${min} мин`;
+      const hr = Math.floor(min / 60);
+      const remMin = min % 60;
+      return remMin > 0 ? `${hr}ч ${remMin}м` : `${hr}ч`;
+    }
+
+    // ===== Графики в шторке =====
+    const drawerTempChart = new Chart(document.getElementById('drawerTempChart').getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          { label: 'CPU', data: [], borderColor: '#06b6d4', backgroundColor: 'rgba(6,182,212,0.12)', borderWidth: 2, tension: 0.35, fill: true, pointRadius: 1.5 },
+          { label: 'GPU/MB', data: [], borderColor: '#f59e0b', borderWidth: 1.6, tension: 0.35, fill: false, pointRadius: 1.5 },
+          { label: 'Диск', data: [], borderColor: '#10b981', borderWidth: 1.6, tension: 0.35, fill: false, pointRadius: 1.5 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 150 },
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { display: false },
+          y: { min: 20, max: 100, grid: { color: 'rgba(30,41,59,0.6)' }, ticks: { color: '#64748b', font: { family: 'JetBrains Mono', size: 9 }, callback: v => v + '°' } }
+        }
+      }
+    });
+
+    const drawerLoadChart = new Chart(document.getElementById('drawerLoadChart').getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          { label: 'CPU %', data: [], borderColor: '#818cf8', backgroundColor: 'rgba(129,140,248,0.14)', borderWidth: 2, tension: 0.35, fill: true, pointRadius: 1.5 },
+          { label: 'RAM %', data: [], borderColor: '#10b981', borderWidth: 1.8, tension: 0.35, fill: false, pointRadius: 1.5 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 150 },
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { display: false },
+          y: { min: 0, max: 100, grid: { color: 'rgba(30,41,59,0.6)' }, ticks: { color: '#64748b', font: { family: 'JetBrains Mono', size: 9 }, callback: v => v + '%' } }
+        }
+      }
+    });
+
+    // ===== Хранилище v8 и миграция =====
+    function migrateStorage() {
+      for (let i = 4; i <= 7; i++) {
+        const key = 'monitor_servers_v' + i;
+        const old = localStorage.getItem(key);
+        if (old) {
+          try {
+            const parsed = JSON.parse(old);
+            const list = Array.isArray(parsed) ? parsed : (parsed && parsed.hosts ? parsed.hosts : []);
+            if (list.length > 0) localStorage.setItem(LS.servers, JSON.stringify(list));
+            localStorage.removeItem(key);
+          } catch (e) {}
+        }
+      }
+      for (let i = 4; i <= 7; i++) {
+        const key = 'monitor_selection_v' + i;
+        const old = localStorage.getItem(key);
+        if (old) {
+          localStorage.setItem(LS.selection, old);
+          localStorage.removeItem(key);
+        }
+      }
+    }
+
+    function loadState() {
+      const v8 = localStorage.getItem(LS.servers);
+      if (v8) {
+        try {
+          const parsed = JSON.parse(v8);
+          const list = Array.isArray(parsed) ? parsed : (parsed && parsed.servers ? parsed.servers : null);
+          if (list && list.length > 0) state.servers = list;
+        } catch (e) {}
+      }
+      if (!state.servers || state.servers.length === 0) {
+        state.servers = [{ host: DEFAULT_HOST, name: DEFAULT_NAME, groupId: '' }];
+      }
+      state.servers = state.servers.map(s => ({
+        ...s,
+        groupId: s.groupId ? String(s.groupId) : ''
+      }));
+
+      const activeSrv = state.servers.find(s => s.active) || state.servers[0];
+      state.currentHost = activeSrv.host;
+
+      const sel = localStorage.getItem(LS.selection);
+      if (sel) {
+        try { state.selection = JSON.parse(sel); } catch (e) {}
+      }
+      const pinsOld = localStorage.getItem(LS.pins);
+      if (pinsOld) {
+        try { state.pins = JSON.parse(pinsOld) || {}; } catch (e) {}
+      }
+      if (!state.pins || typeof state.pins !== 'object') state.pins = {};
+
+      const grp = localStorage.getItem(LS.groups);
+      if (grp) {
+        try {
+          const parsedGrp = JSON.parse(grp);
+          if (Array.isArray(parsedGrp)) {
+            state.groups = parsedGrp.filter(g => g && g.id && g.name).map(g => ({
+              id: String(g.id),
+              name: String(g.name),
+              cols: g.cols === 'auto' || !g.cols ? 'auto' : Math.max(1, Math.min(15, parseInt(g.cols, 10) || 2)),
+              color: GROUP_COLORS[g.color] ? g.color : 'cyan'
+            }));
+          }
+        } catch (e) {}
+      }
+
+      const gridRaw = localStorage.getItem(LS.grid);
+      if (gridRaw) {
+        try {
+          const g = JSON.parse(gridRaw);
+          if (g && typeof g === 'object') {
+            state.gridSettings = {
+              defaultCols: g.defaultCols === 'auto' || !g.defaultCols ? 'auto' : Math.max(1, Math.min(6, parseInt(g.defaultCols, 10) || 4)),
+              groupCols: g.groupCols === 'auto' || !g.groupCols ? 'auto' : Math.max(1, Math.min(4, parseInt(g.groupCols, 10) || 2)),
+              compact: Boolean(g.compact)
+            };
+          }
+        } catch (e) {}
+      }
+    }
+
+    function saveState() {
+      localStorage.setItem(LS.servers, JSON.stringify(state.servers));
+      localStorage.setItem(LS.selection, JSON.stringify(state.selection));
+      localStorage.setItem(LS.pins, JSON.stringify(state.pins));
+      localStorage.setItem(LS.groups, JSON.stringify(state.groups));
+      localStorage.setItem(LS.grid, JSON.stringify(state.gridSettings));
+    }
+
+    async function fetchSensors(host) {
+      const res = await fetch('/api/sensors?host=' + encodeURIComponent(host));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      return Array.isArray(data.sensors) ? data.sensors : (Array.isArray(data) ? data : []);
+    }
+
+    function getStatusClass(value, isOnline) {
+      if (!isOnline) return 'offline';
+      if (value === undefined || value === null || !isFinite(value)) return 'good';
+      if (value >= 80) return 'critical';
+      if (value >= 65) return 'warning';
+      return 'good';
+    }
+
+    function sensorKey(host, s) { return host + '|' + s.component + '|' + s.name; }
+    // Ключ для закрепления на главной: по стабильному id с бэкенда (уникален для одинаковых дисков)
+    function pinKey(host, s) { return host + '|' + (s.id || (s.component + '|' + s.group + '|' + s.name)); }
+    function isSensorVisible(host, s) {
+      const k = sensorKey(host, s);
+      const sel = state.selection[k];
+      if (sel && typeof sel.on === 'boolean') return sel.on;
+      return s.type !== 'control' && s.type !== 'voltage';
+    }
+
+    const COMP_LABEL = {
+      cpu: 'Процессор (CPU)',
+      gpu: 'Видеокарта (GPU)',
+      memory: 'Память (RAM)',
+      disk: 'Накопители (HDD/SSD)',
+      motherboard: 'Материнская плата',
+      network: 'Сеть (NIC)',
+      other: 'Прочие датчики'
+    };
+    const COMP_ICON = {
+      cpu: '🧠',
+      gpu: '🎮',
+      memory: '🧩',
+      disk: '💾',
+      motherboard: '🖥️',
+      network: '🌐',
+      other: '📦'
+    };
+    const COMP_ORDER = ['cpu', 'gpu', 'memory', 'disk', 'motherboard', 'network', 'other'];
+
+    function fmtValue(s) {
+      if (!s || typeof s.value !== 'number') return '—';
+      const v = Math.abs(s.value) >= 100 ? s.value.toFixed(0) : s.value.toFixed(1);
+      return v + (s.unit ? '<span class="unit">' + s.unit + '</span>' : '');
+    }
+
+    function getServerMetrics(host) {
+      const all = state.sensorsByHost[host] || [];
+      const visible = all.filter(s => isSensorVisible(host, s));
+      const isOnline = all.length > 0;
+
+      const temps = all.filter(s => s.type === 'temperature' && typeof s.value === 'number');
+      const maxTemp = temps.length ? Math.max(...temps.map(s => s.value)) : null;
+
+      const cpuTemps = all.filter(s => s.componentType === 'cpu' && s.type === 'temperature' && typeof s.value === 'number');
+      const cpuTemp = cpuTemps.length ? Math.max(...cpuTemps.map(s => s.value)) : maxTemp;
+
+      const gpuOrDiskTemps = all.filter(s => (s.componentType === 'gpu' || s.componentType === 'disk') && s.type === 'temperature' && typeof s.value === 'number');
+      const auxTemp = gpuOrDiskTemps.length ? Math.max(...gpuOrDiskTemps.map(s => s.value)) : null;
+
+      const cpuLoadS = all.find(s => s.componentType === 'cpu' && s.type === 'load' && /total/i.test(s.name))
+        || all.find(s => s.componentType === 'cpu' && s.type === 'load');
+      const ramLoadS = all.find(s => s.componentType === 'memory' && s.type === 'load');
+
+      const fans = all.filter(s => s.type === 'fan' && typeof s.value === 'number' && s.value > 0);
+      const maxFan = fans.length ? Math.max(...fans.map(s => s.value)) : null;
+
+      const lastSeen = state.lastSeenByHost[host] || null;
+      const offlineAgoText = !isOnline && lastSeen ? `Не отвечает ${formatElapsed(nowTick - lastSeen)}` : (!isOnline ? 'Не отвечает' : null);
+
+      const status = getStatusClass(maxTemp, isOnline);
+
+      return {
+        isOnline,
+        status,
+        maxTemp,
+        cpuTemp,
+        auxTemp,
+        cpuLoad: cpuLoadS ? cpuLoadS.value : null,
+        ramLoad: ramLoadS ? ramLoadS.value : null,
+        maxFan,
+        visibleCount: visible.length,
+        totalCount: all.length,
+        offlineAgoText
+      };
+    }
+
+    function recordHostHistory(host, sensors) {
+      if (!sensors || !sensors.length) return;
+      if (!state.historyByHost[host]) {
+        state.historyByHost[host] = { labels: [], cpuTemp: [], otherTemp: [], diskTemp: [], cpuLoad: [], ramLoad: [] };
+      }
+      const h = state.historyByHost[host];
+      const cpuTemps = sensors.filter(s => s.componentType === 'cpu' && s.type === 'temperature');
+      const otherTemps = sensors.filter(s => (s.componentType === 'gpu' || s.componentType === 'motherboard') && s.type === 'temperature');
+      const diskTemps = sensors.filter(s => s.componentType === 'disk' && s.type === 'temperature');
+      const cpuLoadS = sensors.find(s => s.componentType === 'cpu' && s.type === 'load' && /total/i.test(s.name))
+        || sensors.find(s => s.componentType === 'cpu' && s.type === 'load');
+      const ramLoadS = sensors.find(s => s.componentType === 'memory' && s.type === 'load');
+
+      h.labels.push(new Date().toLocaleTimeString('ru-RU'));
+      h.cpuTemp.push(cpuTemps.length ? Math.max(...cpuTemps.map(s => s.value)) : null);
+      h.otherTemp.push(otherTemps.length ? Math.max(...otherTemps.map(s => s.value)) : null);
+      h.diskTemp.push(diskTemps.length ? Math.max(...diskTemps.map(s => s.value)) : null);
+      h.cpuLoad.push(cpuLoadS ? cpuLoadS.value : null);
+      h.ramLoad.push(ramLoadS ? ramLoadS.value : null);
+
+      if (h.labels.length > MAX_HISTORY) {
+        h.labels.shift();
+        h.cpuTemp.shift();
+        h.otherTemp.shift();
+        h.diskTemp.shift();
+        h.cpuLoad.shift();
+        h.ramLoad.shift();
+      }
+    }
+
+    function buildSparklineSvg(values, status) {
+      const valid = (values || []).filter(v => typeof v === 'number');
+      if (valid.length < 2) {
+        return `<div class="h-5 flex items-center text-[10px] font-mono-num text-slate-600">накопление тренда…</div>`;
+      }
+      const min = Math.min(...valid, 30);
+      const max = Math.max(...valid, 85);
+      const span = Math.max(10, max - min);
+      const w = 120;
+      const h = 20;
+      const pts = valid.map((v, idx) => {
+        const x = (idx / (valid.length - 1)) * w;
+        const y = h - ((v - min) / span) * (h - 4) - 2;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+
+      const stroke = status === 'critical' ? '#f43f5e' : status === 'warning' ? '#f59e0b' : '#06b6d4';
+      return `<svg viewBox="0 0 ${w} ${h}" class="w-full h-5 overflow-visible">
+        <polyline fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="${pts}" />
+      </svg>`;
+    }
+
+    function updateHeaderBadges() {
+      const items = state.servers.map(s => ({ srv: s, m: getServerMetrics(s.host) }));
+      const online = items.filter(x => x.m.isOnline);
+      const warn = online.filter(x => x.m.status === 'warning');
+      const crit = online.filter(x => x.m.status === 'critical');
+
+      document.getElementById('badge-online').textContent = `${online.length}/${state.servers.length}`;
+      document.getElementById('badge-warn').textContent = warn.length;
+      document.getElementById('badge-crit').textContent = crit.length;
+
+      let peak = null;
+      online.forEach(x => {
+        if (typeof x.m.maxTemp === 'number' && (!peak || x.m.maxTemp > peak.m.maxTemp)) peak = x;
+      });
+      document.getElementById('badge-peak').textContent = peak
+        ? `${peak.m.maxTemp.toFixed(0)}°C (${peak.srv.name || peak.srv.host})`
+        : '—';
+    }
+
+    // ===== Рендер сетки NOC-плиток + Drag-and-Drop =====
+    // ===== Раскладка доски: группы с собственными сетками или плоская сетка =====
+    function renderBoardLayout(list, tileMarkup, canDrag) {
+      if (state.groups.length === 0) {
+        return `<div class="noc-grid ${state.gridSettings.defaultCols !== 'auto' ? 'noc-grid-fixed' : ''}" style="--grid-cols:${state.gridSettings.defaultCols !== 'auto' ? state.gridSettings.defaultCols : 4}">${list.map(tileMarkup).join('')}</div>`;
+      }
+
+      const gs = state.gridSettings;
+      // 'auto' = группы одна под другой, каждая во всю ширину зоны
+      const groupCols = gs.groupCols !== 'auto' ? gs.groupCols : 1;
+      let out = `<div class="groups-board" style="--group-cols-md:${groupCols};--group-cols-lg:${groupCols};--group-cols-xl:${groupCols}">`;
+
+      const ungrouped = list.filter(x => !x.srv.groupId);
+
+      state.groups.forEach((g, gIdx) => {
+        const items = list.filter(x => x.srv.groupId === g.id);
+        const online = items.filter(x => x.m.isOnline).length;
+        const warn = items.filter(x => x.m.status === 'warning').length;
+        const crit = items.filter(x => x.m.status === 'critical').length;
+        const cols = g.cols !== 'auto' ? g.cols : 3;
+        const color = GROUP_COLORS[g.color] || GROUP_COLORS.cyan;
+
+        out += `<section class="group-panel" data-color="${g.color}" data-group-id="${g.id}" data-gidx="${gIdx}">
+          <div class="group-panel-header">
+            <div class="group-head-content">
+              <span class="group-dot ${color.dot}"></span>
+              <span class="group-name">${escHtml(g.name)}</span>
+              <span class="group-count">${items.length} узл.</span>
+            </div>
+            <div class="group-stats">
+              <span class="group-stat-item"><span class="dot good"></span><span class="text">${online}/${items.length}</span></span>
+              ${warn ? `<span class="group-stat-item"><span class="dot warning"></span><span class="text">${warn}</span></span>` : ''}
+              ${crit ? `<span class="group-stat-item"><span class="dot critical"></span><span class="text">${crit}</span></span>` : ''}
+            </div>
+            <div class="group-controls">
+              <span class="group-drag-btn" draggable="true" data-drag-group="${g.id}" title="Перетащите для изменения порядка групп">⋮⋮</span>
+            </div>
+          </div>
+          ${items.length === 0
+            ? `<div class="empty-group"><div class="icon">▧</div>В группе нет серверов. Перетащите плитку сюда или выберите группу в настройках.</div>`
+            : `<div class="noc-grid ${g.cols !== 'auto' ? 'noc-grid-fixed' : ''}" style="--grid-cols:${cols}">${items.map(tileMarkup).join('')}</div>`}
+        </section>`;
+      });
+
+      if (ungrouped.length > 0) {
+        const cols = state.gridSettings.defaultCols !== 'auto' ? state.gridSettings.defaultCols : 4;
+        out += `<section class="group-panel" data-color="gray" data-group-id="" data-gidx="${state.groups.length}">
+          <div class="group-panel-header">
+            <div class="group-head-content">
+              <span class="group-dot bg-slate-500"></span>
+              <span class="group-name">Без группы</span>
+              <span class="group-count">${ungrouped.length} узл.</span>
+            </div>
+            <div class="group-controls"><span class="text-[10px] text-slate-600">перетащите в группу</span></div>
+          </div>
+          <div class="noc-grid ${state.gridSettings.defaultCols !== 'auto' ? 'noc-grid-fixed' : ''}" style="--grid-cols:${cols}">${ungrouped.map(tileMarkup).join('')}</div>
+        </section>`;
+      }
+
+      out += '</div>';
+      return out;
+    }
+
+    function renderMain() {
+      const grid = document.getElementById('boardContainer');
+      const initialState = document.getElementById('initialState');
+      if (!grid) return;
+      grid.classList.toggle('grid-compact', Boolean(state.gridSettings.compact));
+
+      updateHeaderBadges();
+
+      if (state.servers.length === 0) {
+        if (initialState) initialState.style.display = 'block';
+        grid.innerHTML = '';
+        return;
+      }
+      if (initialState) initialState.style.display = 'none';
+
+      const q = nocSearch.trim().toLowerCase();
+      let list = state.servers.map((srv, idx) => ({ srv, idx, m: getServerMetrics(srv.host) }));
+
+      list = list.filter(({ srv, m }) => {
+        if (nocFilter === 'alert' && m.status !== 'warning' && m.status !== 'critical') return false;
+        if (nocFilter === 'offline' && m.isOnline) return false;
+        if (q) {
+          const hay = ((srv.name || '') + ' ' + srv.host).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (nocSort === 'temp_desc') {
+        list.sort((a, b) => (b.m.maxTemp ?? -1) - (a.m.maxTemp ?? -1));
+      } else if (nocSort === 'cpu_desc') {
+        list.sort((a, b) => (b.m.cpuLoad ?? -1) - (a.m.cpuLoad ?? -1));
+      } else if (nocSort === 'name_asc') {
+        list.sort((a, b) => (a.srv.name || a.srv.host).localeCompare(b.srv.name || b.srv.host, 'ru'));
+      }
+
+      const canDrag = nocSort === 'default' && nocFilter === 'all' && !q;
+
+      if (list.length === 0) {
+        grid.innerHTML = `<div class="empty col-span-full">Нет серверов, подходящих под выбранный фильтр</div>`;
+        return;
+      }
+
+      const tileMarkup = ({ srv, m }) => {
+        const isActive = isDrawerOpen && srv.host === state.currentHost;
+        const statusText = !m.isOnline ? 'ОФЛАЙН' : m.status === 'critical' ? 'КРИТ.' : m.status === 'warning' ? 'НАГРЕВ' : 'ОК';
+        const statusBadge = !m.isOnline
+          ? 'bg-slate-800 text-slate-400 border-slate-700'
+          : m.status === 'critical'
+            ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
+            : m.status === 'warning'
+              ? 'bg-amber-500/20 text-amber-400 border-amber-500/35'
+              : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25';
+
+        const cpuTempStr = typeof m.cpuTemp === 'number' ? `${m.cpuTemp.toFixed(1)}°C` : '—';
+        const cpuTempColor = typeof m.cpuTemp === 'number'
+          ? (m.cpuTemp >= 80 ? 'text-rose-400' : m.cpuTemp >= 65 ? 'text-amber-400' : 'text-cyan-300')
+          : 'text-slate-500';
+
+        const auxTempStr = typeof m.auxTemp === 'number' ? `${m.auxTemp.toFixed(1)}°C` : '—';
+        const cpuPct = typeof m.cpuLoad === 'number' ? Math.max(0, Math.min(100, m.cpuLoad)) : null;
+        const ramPct = typeof m.ramLoad === 'number' ? Math.max(0, Math.min(100, m.ramLoad)) : null;
+        const hist = state.historyByHost[srv.host]?.cpuTemp || [];
+
+        // Датчики, закреплённые на главной (📌 в дровере) — группы по устройству
+        const pinnedSensors = (state.sensorsByHost[srv.host] || []).filter(s => state.pins[pinKey(srv.host, s)]);
+        const pinGroups = {};
+        pinnedSensors.forEach(s => {
+          const g = s.component || 'Прочее';
+          (pinGroups[g] = pinGroups[g] || []).push(s);
+        });
+        const pinsBlock = Object.keys(pinGroups).length
+          ? `<div class="tile-pins"><div class="tile-pin-head">📌 на главной</div>${Object.keys(pinGroups).map(g => `
+              <div class="pin-dev">${escHtml(g)}</div>
+              ${pinGroups[g].map(s => {
+                let valClass = 'pin-val';
+                if (s.type === 'temperature' && typeof s.value === 'number') {
+                  valClass += s.value >= 80 ? ' temp-crit' : s.value >= 65 ? ' temp-warn' : ' temp-ok';
+                }
+                const unitSpan = s.unit ? `<span class="unit">${escHtml(s.unit)}</span>` : '';
+                const val = typeof s.value === 'number'
+                  ? (Math.abs(s.value) >= 100 ? s.value.toFixed(0) : s.value.toFixed(1)) + unitSpan
+                  : '—';
+                const barPct = s.unit === '%' && typeof s.value === 'number' ? Math.max(0, Math.min(100, s.value)) : null;
+                return `<div class="tile-pin-row">
+                  <span class="pin-name" title="${escHtml(s.name)}">${escHtml(s.name)}</span>
+                  <span class="${valClass}">${val}</span>
+                </div>${barPct !== null ? `<div class="tile-bar ${barPct >= 85 ? 'crit' : barPct >= 65 ? 'warn' : ''}"><i style="width:${barPct}%"></i></div>` : ''}`;
+              }).join('')}
+            `).join('')}</div>`
+          : '';
+
+        const metricsOrOffline = !m.isOnline
+          ? `<div class="rounded-lg bg-[#070b14]/85 border border-slate-800/90 px-3 py-3 text-center">
+               <div class="text-xs font-mono-num font-semibold text-amber-400">${m.offlineAgoText || 'Не отвечает'}</div>
+               <div class="text-[10px] text-slate-500 mt-0.5">Ожидание ответа от ${srv.host}</div>
+             </div>`
+          : `<div class="tile-metrics">
+               <div class="tile-metric-box">
+                 <div class="tile-metric-label"><span>CPU Temp</span><span>MAX</span></div>
+                 <div class="tile-metric-val ${cpuTempColor}">${cpuTempStr}</div>
+               </div>
+               <div class="tile-metric-box">
+                 <div class="tile-metric-label"><span>GPU / Диск</span><span>TEMP</span></div>
+                 <div class="tile-metric-val text-slate-200">${auxTempStr}</div>
+               </div>
+               <div class="tile-metric-box">
+                 <div class="tile-metric-label"><span>CPU Load</span></div>
+                 <div class="tile-metric-val text-indigo-300">${cpuPct !== null ? cpuPct.toFixed(0) + '%' : '—'}</div>
+                 <div class="tile-bar ${cpuPct >= 85 ? 'crit' : cpuPct >= 65 ? 'warn' : ''}"><i style="width:${cpuPct ?? 0}%"></i></div>
+               </div>
+               <div class="tile-metric-box">
+                 <div class="tile-metric-label"><span>RAM Load</span></div>
+                 <div class="tile-metric-val text-emerald-300">${ramPct !== null ? ramPct.toFixed(0) + '%' : '—'}</div>
+                 <div class="tile-bar"><i style="width:${ramPct ?? 0}%"></i></div>
+               </div>
+             </div>${pinsBlock}`;
+
+        return `<article class="server-row noc-tile status-${m.status} ${isActive ? 'active-tile' : ''}" data-host="${srv.host}" draggable="${canDrag}">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="server-dot ${m.status}"></span>
+                <span class="server-name font-semibold text-sm text-white truncate" title="${srv.name || srv.host}">${srv.name || srv.host}</span>
+              </div>
+              <div class="text-[11px] font-mono-num text-slate-400 truncate pl-3.5">${srv.host}</div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              ${canDrag ? `<span class="text-slate-600 hover:text-slate-400 text-xs px-0.5 cursor-grab" title="Перетащите для изменения порядка">⋮⋮</span>` : ''}
+              <button type="button" class="rename-btn text-slate-500 hover:text-cyan-400 text-xs px-1 py-0.5 rounded hover:bg-slate-800 cursor-pointer" data-rename-host="${srv.host}" title="Переименовать">✎</button>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-mono-num font-semibold border ${statusBadge}">${statusText}</span>
+            </div>
+          </div>
+
+          ${metricsOrOffline}
+
+          <div class="flex items-center justify-between gap-2 pt-0.5 border-t border-slate-800/80">
+            <div class="flex-1 min-w-0">
+              ${buildSparklineSvg(hist, m.status)}
+            </div>
+            <div class="text-[11px] font-mono-num text-slate-400 shrink-0 text-right">
+              ${m.isOnline && m.maxFan ? `<span class="text-slate-300">${Math.round(m.maxFan)} RPM</span> · ` : ''}
+              <span class="server-meta">${m.visibleCount}/${m.totalCount}</span>
+            </div>
+          </div>
+        </article>`;
+      };
+
+      grid.innerHTML = renderBoardLayout(list, tileMarkup, canDrag);
+
+      grid.querySelectorAll('.noc-tile').forEach(tile => {
+        const host = tile.dataset.host;
+        tile.addEventListener('click', () => openServerDrawer(host));
+
+        if (canDrag) {
+          tile.addEventListener('dragstart', (e) => {
+            draggedHost = host;
+            tile.classList.add('dragging');
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', host);
+          });
+
+          tile.addEventListener('dragend', () => {
+            draggedHost = null;
+            tile.classList.remove('dragging');
+            grid.querySelectorAll('.noc-tile').forEach(t => t.classList.remove('drag-over'));
+          });
+
+          tile.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            if (draggedHost && draggedHost !== host) {
+              tile.classList.add('drag-over');
+            }
+          });
+
+          tile.addEventListener('dragleave', () => {
+            tile.classList.remove('drag-over');
+          });
+
+          tile.addEventListener('drop', (e) => {
+            e.preventDefault();
+            tile.classList.remove('drag-over');
+            const sourceHost = draggedHost || e.dataTransfer.getData('text/plain');
+            if (!sourceHost || sourceHost === host) return;
+
+            const fromIdx = state.servers.findIndex(s => s.host === sourceHost);
+            const toIdx = state.servers.findIndex(s => s.host === host);
+            if (fromIdx === -1 || toIdx === -1) return;
+
+            const [moved] = state.servers.splice(fromIdx, 1);
+            state.servers.splice(toIdx, 0, moved);
+            saveState();
+            populateServerSelector();
+            renderMain();
+          });
+        }
+      });
+
+      // Перетаскивание плитки на панель группы -> назначение groupId
+      grid.querySelectorAll('.group-panel').forEach(panel => {
+        const gid = panel.dataset.groupId || '';
+        panel.addEventListener('dragover', (e) => {
+          if (!draggedHost) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          panel.classList.add('drag-over-group');
+        });
+        panel.addEventListener('dragleave', () => panel.classList.remove('drag-over-group'));
+        panel.addEventListener('drop', (e) => {
+          e.preventDefault();
+          panel.classList.remove('drag-over-group');
+          const sourceHost = draggedHost || e.dataTransfer.getData('text/plain');
+          if (!sourceHost) return;
+          const srv = state.servers.find(s => s.host === sourceHost);
+          if (!srv) return;
+          const newGid = gid || '';
+          if ((srv.groupId || '') === newGid) return;
+          srv.groupId = newGid;
+          const gName = newGid ? (state.groups.find(x => x.id === newGid)?.name || newGid) : 'Без группы';
+          saveState();
+          logIncident('info', sourceHost, `Узел перемещён в группу «${gName}»`);
+          renderMain();
+        });
+      });
+
+      // Перетаскивание самих групп (изменение порядка)
+      grid.querySelectorAll('[data-drag-group]').forEach(handle => {
+        handle.addEventListener('dragstart', (e) => {
+          draggedGroupId = handle.dataset.dragGroup;
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', 'group:' + draggedGroupId);
+        });
+        handle.addEventListener('dragend', () => {
+          draggedGroupId = null;
+          grid.querySelectorAll('.group-panel').forEach(p => p.classList.remove('drag-over-group'));
+        });
+      });
+
+      grid.querySelectorAll('.group-panel').forEach(panel => {
+        panel.addEventListener('dragover', (e) => {
+          if (!draggedGroupId) return;
+          e.preventDefault();
+          panel.classList.add('drag-over-group');
+        });
+        panel.addEventListener('dragleave', () => panel.classList.remove('drag-over-group'));
+        panel.addEventListener('drop', (e) => {
+          if (!draggedGroupId) return;
+          e.preventDefault();
+          panel.classList.remove('drag-over-group');
+          const targetId = panel.dataset.groupId;
+          if (!targetId || targetId === draggedGroupId) return;
+          const fromIdx = state.groups.findIndex(g => g.id === draggedGroupId);
+          const toIdx = state.groups.findIndex(g => g.id === targetId);
+          if (fromIdx === -1 || toIdx === -1) return;
+          const [moved] = state.groups.splice(fromIdx, 1);
+          state.groups.splice(toIdx, 0, moved);
+          draggedGroupId = null;
+          saveState();
+          renderMain();
+        });
+      });
+
+      grid.querySelectorAll('[data-rename-host]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const h = btn.dataset.renameHost;
+          const srv = state.servers.find(s => s.host === h);
+          if (!srv) return;
+          const next = prompt('Новое имя для сервера ' + h + ':', srv.name || h);
+          if (next !== null && next.trim()) {
+            srv.name = next.trim();
+            saveState();
+            populateServerSelector();
+            renderMain();
+            if (isDrawerOpen && state.currentHost === h) renderDrawerContent();
+          }
+        });
+      });
+
+      const sl = document.getElementById('statusLine');
+      if (sl) {
+        sl.textContent = `${state.servers.length} узлов • Опрос: ${new Date().toLocaleTimeString('ru-RU')}`;
+      }
+    }
+
+    // ===== Боковая шторка =====
+    function openServerDrawer(host) {
+      state.currentHost = host;
+      state.servers.forEach(s => s.active = (s.host === host));
+      saveState();
+      isDrawerOpen = true;
+      drawerSearchQ = '';
+      const searchInput = document.getElementById('drawerSearch');
+      if (searchInput) searchInput.value = '';
+      document.getElementById('drawerBackdrop')?.classList.add('open');
+      document.getElementById('detailDrawer')?.classList.add('open');
+      populateServerSelector();
+      renderMain();
+      renderDrawerContent();
+    }
+
+    function closeServerDrawer() {
+      isDrawerOpen = false;
+      document.getElementById('drawerBackdrop')?.classList.remove('open');
+      document.getElementById('detailDrawer')?.classList.remove('open');
+      renderMain();
+    }
+
+    function renderDrawerContent() {
+      if (!isDrawerOpen) return;
+      const host = state.currentHost;
+      const srv = state.servers.find(s => s.host === host);
+      if (!srv) return;
+
+      const m = getServerMetrics(host);
+      const allSensors = state.sensorsByHost[host] || [];
+      const sensors = allSensors.filter(s => isSensorVisible(host, s));
+
+      document.getElementById('drawerTitle').textContent = srv.name || srv.host;
+      document.getElementById('drawerDot').className = `server-dot ${m.status}`;
+      const lastSeenStr = state.lastSeenByHost[host]
+        ? `Последний ответ: ${new Date(state.lastSeenByHost[host]).toLocaleTimeString('ru-RU')}`
+        : 'Ответов ещё не было';
+      document.getElementById('drawerMeta').textContent = `${srv.host} • ${lastSeenStr} • ${sensors.length}/${allSensors.length} датчиков`;
+
+      const hist = state.historyByHost[host] || { labels: [], cpuTemp: [], otherTemp: [], diskTemp: [], cpuLoad: [], ramLoad: [] };
+      drawerTempChart.data.labels = hist.labels;
+      drawerTempChart.data.datasets[0].data = hist.cpuTemp;
+      drawerTempChart.data.datasets[1].data = hist.otherTemp;
+      drawerTempChart.data.datasets[2].data = hist.diskTemp;
+      drawerTempChart.update();
+
+      drawerLoadChart.data.labels = hist.labels;
+      drawerLoadChart.data.datasets[0].data = hist.cpuLoad;
+      drawerLoadChart.data.datasets[1].data = hist.ramLoad;
+      drawerLoadChart.update();
+
+      const body = document.getElementById('drawerSensorsBody');
+      const q = drawerSearchQ.trim().toLowerCase();
+      const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const match = s => !q || (s.name + ' ' + s.component + ' ' + s.group + ' ' + s.type).toLowerCase().includes(q);
+      const shown = sensors.filter(match);
+
+      if (shown.length === 0) {
+        body.innerHTML = q
+          ? `<div class="empty">Ничего не найдено по запросу «${esc(q)}»</div>`
+          : `<div class="empty">${!m.isOnline ? (m.offlineAgoText || 'Сервер не отвечает') + ' (' + host + ')' : 'Все датчики скрыты в настройках'}</div>`;
+        return;
+      }
+
+      const byComp = {};
+      shown.forEach(s => {
+        const t = COMP_ORDER.includes(s.componentType) ? s.componentType : 'other';
+        (byComp[t] = byComp[t] || []).push(s);
+      });
+
+      let html = '';
+      COMP_ORDER.forEach(t => {
+        const list = byComp[t];
+        if (!list || !list.length) return;
+        html += `<div class="component-head">${COMP_ICON[t] || ''} ${COMP_LABEL[t]}</div>`;
+
+        // Подгруппы по устройству: "TEMPERATURE" у 4 дисков больше не сливаются
+        const byDev = {};
+        list.forEach(s => (byDev[s.component] = byDev[s.component] || []).push(s));
+        const devs = Object.keys(byDev);
+        const showDev = devs.length > 1;
+
+        devs.forEach(dev => {
+          if (showDev) html += `<div class="device-head" title="${esc(dev)}">${esc(dev)}</div>`;
+          html += `<div class="cards">`;
+          byDev[dev].forEach(s => {
+            const pct = s.type === 'load' && typeof s.value === 'number' ? Math.max(0, Math.min(100, s.value)) : null;
+            let valClass = 'value';
+            if (s.type === 'temperature' && typeof s.value === 'number') {
+              if (s.value >= 80) valClass += ' temp-crit';
+              else if (s.value >= 65) valClass += ' temp-warn';
+            }
+            const pinned = Boolean(state.pins[pinKey(host, s)]);
+            html += `<div class="card">
+              <button type="button" class="pin-btn ${pinned ? 'on' : ''}" data-pin-key="${esc(pinKey(host, s))}"
+                title="${pinned ? 'Убрать с главной страницы' : 'Показать на главной странице'}">📌</button>
+              <div class="label" title="${s.name}">${s.name}</div>
+              <div class="${valClass}">${fmtValue(s)}</div>
+              ${pct !== null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
+            </div>`;
+          });
+          html += `</div>`;
+        });
+      });
+      body.innerHTML = html;
+    }
+
+    function populateServerSelector() {
+      const selectBtn = document.getElementById('serverSelectBtn');
+      const selectList = document.getElementById('serverSelectList');
+      if (!selectBtn || !selectList) return;
+
+      const activeSrv = state.servers.find(s => s.host === state.currentHost) || state.servers[0];
+      selectBtn.innerHTML = `${activeSrv ? (activeSrv.name || activeSrv.host) : DEFAULT_HOST} <span class="caret">▼</span>`;
+
+      selectList.innerHTML = '';
+      state.servers.forEach(srv => {
+        const m = getServerMetrics(srv.host);
+        const item = document.createElement('div');
+        item.className = 'item' + (srv.host === state.currentHost ? ' active' : '');
+        item.innerHTML = `<div class="flex items-center gap-2"><span class="server-dot ${m.status}"></span><span class="name truncate">${srv.name || srv.host}</span></div><div class="host pl-4">${srv.host}</div>`;
+        item.addEventListener('click', () => {
+          selectList.classList.remove('open');
+          openServerDrawer(srv.host);
+        });
+        selectList.appendChild(item);
+      });
+    }
+
+    // ===== Применить фильтр датчиков ко всем серверам =====
+    function applyFilterToAllServers(sourceHost) {
+      const sourceSensors = state.sensorsByHost[sourceHost] || [];
+      if (!sourceSensors.length) {
+        alert('У этого сервера нет загруженных датчиков для копирования шаблона');
+        return;
+      }
+
+      // Карта шаблона по (type|name) и по (componentType|name)
+      const byTypeName = new Map();
+      const byCompName = new Map();
+      sourceSensors.forEach(s => {
+        const vis = isSensorVisible(sourceHost, s);
+        byTypeName.set(`${s.type}|${s.name}`, vis);
+        byCompName.set(`${s.componentType}|${s.name}`, vis);
+      });
+
+      let updatedHosts = 0;
+      state.servers.forEach(srv => {
+        if (srv.host === sourceHost) return;
+        const targetSensors = state.sensorsByHost[srv.host] || [];
+        if (!targetSensors.length) return;
+
+        targetSensors.forEach(ts => {
+          const kComp = `${ts.componentType}|${ts.name}`;
+          const kType = `${ts.type}|${ts.name}`;
+          if (byCompName.has(kComp)) {
+            state.selection[sensorKey(srv.host, ts)] = { on: byCompName.get(kComp) };
+          } else if (byTypeName.has(kType)) {
+            state.selection[sensorKey(srv.host, ts)] = { on: byTypeName.get(kType) };
+          }
+        });
+        updatedHosts++;
+      });
+
+      saveState();
+      renderMain();
+      if (isDrawerOpen) renderDrawerContent();
+      logIncident('info', sourceHost, `Шаблон датчиков применён к ${updatedHosts} серверам`);
+      alert(`Фильтр датчиков применён к ${updatedHosts} серверам.`);
+    }
+
+    // ===== Функция рендеринга tab "Группы" =====
+    function renderGroupsTab(focusGroup = null) {
+      let html = `
+        <div class="settings-section">
+          <div class="label">Сетка экрана (все узлы без группы)</div>
+          <div class="settings-input" style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+            <select id="defaultColsSel" class="settings-input" style="padding:0.35rem 0.5rem;">
+              <option value="auto" ${state.gridSettings.defaultCols === 'auto' ? 'selected' : ''}>Авто (по ширине)</option>
+              ${[1,2,3,4,5,6].map(n => `<option value="${n}" ${String(state.gridSettings.defaultCols) === String(n) ? 'selected' : ''}>${n} колонка(и)</option>`).join('')}
+            </select>
+            <select id="groupColsSel" class="settings-input" style="padding:0.35rem 0.5rem;">
+              <option value="auto" ${state.gridSettings.groupCols === 'auto' ? 'selected' : ''}>Группы: авто</option>
+              ${[1,2,3,4].map(n => `<option value="${n}" ${String(state.gridSettings.groupCols) === String(n) ? 'selected' : ''}>${n} группа(ы) в ряд</option>`).join('')}
+            </select>
+            <label class="flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer">
+              <input type="checkbox" id="compactChk" ${state.gridSettings.compact ? 'checked' : ''} style="accent-color:#06b6d4;width:14px;height:14px;">
+              Компактный режим
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-section pt-2 border-t border-slate-800">
+          <div class="label">Создать новую группу</div>
+          <div class="settings-input" style="display:flex;gap:0.5rem;margin-bottom:0.5rem;flex-wrap:wrap;">
+            <input type="text" id="newGroupName" placeholder="Имя группы" class="settings-input flex-1" style="flex:1;min-width:150px;" />
+            <div class="color-picker-wrapper">
+              <span style="font-size:0.7rem;color:#94a3b8;">Цвет:</span>
+              <select id="newGroupColor" class="settings-input" style="padding:0.3rem 0.5rem;flex-shrink:0;">
+                <option value="cyan">Cyan</option>
+                <option value="emerald">Emerald</option>
+                <option value="amber">Amber</option>
+                <option value="rose">Rose</option>
+                <option value="indigo">Indigo</option>
+                <option value="purple">Purple</option>
+              </select>
+            </div>
+            <select id="newGroupCols" class="settings-input" style="min-width:100px;flex-shrink:0;">
+              <option value="auto">Сетка: авто</option>
+              <option value="1">1 колонка</option>
+              <option value="2">2 колонки</option>
+              <option value="3">3 колонки</option>
+              <option value="4">4 колонки</option>
+              <option value="5">5 колонок</option>
+            </select>
+            <button type="button" id="createGroupBtn" class="btn-create-group" style="flex-shrink:0;" ${state.groups.length >= 5 ? 'disabled' : ''}>Создать</button>
+          </div>
+        </div>
+      `;
+
+      const groupsToShow = focusGroup
+        ? state.groups.filter(g => g.id === focusGroup)
+        : state.groups;
+
+      if (state.groups.length === 0) {
+        html += `
+          <div class="text-center py-8">
+            <div class="empty">
+              <div class="text-sm text-slate-400">Создайте первую группу серверов в настройках</div>
+            </div>
+          </div>
+        `;
+      } else {
+        groupsToShow.forEach(g => {
+          const groupServers = state.servers.filter(s => s.groupId === g.id);
+          const serverCount = groupServers.length;
+          html += `
+            <div class="group-card-settings">
+              <div class="flex items-center justify-between" onclick="event.stopPropagation()">
+                <div class="flex items-center gap-2">
+                  <span class="badge-color ${GROUP_COLORS[g.color]?.dot || 'bg-gray-500'}"></span>
+                  <span class="font-semibold text-sm">${g.name}</span>
+                  <span class="text-xs font-mono-num text-slate-500">(${g.cols === 'auto' ? 'авто' : g.cols + ' col'})</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-mono-num text-slate-400">${serverCount} сервер</span>
+                  <button type="button" class="group-settings-btn" data-edit-group="${g.id}" title="Редактировать">⚙</button>
+                  <button type="button" class="group-delete-btn" data-del-group="${g.id}" title="Удалить">×</button>
+                </div>
+              </div>
+              <div id="group-edit-${g.id}" class="hidden group-edit-form" style="margin-top:0.6rem;">
+                <div class="group-form-row">
+                  <span class="group-form-label">Цвет:</span>
+                  <div class="color-picker-wrapper" style="margin:0;padding:0.25rem 0.4rem;border:1px solid #334155;border-radius:0.35rem;">
+                    <select class="settings-input" style="padding:0.2rem 0.3rem;font-size:0.7rem;" data-edit-color="${g.id}">
+                      ${Object.keys(GROUP_COLORS).map(c => `<option value="${c}" ${c === g.color ? 'selected' : ''}>${c.charAt(0).toUpperCase() + c.slice(1)}</option>`).join('')}
+                    </select>
+                  </div>
+                </div>
+                <div class="group-form-row">
+                  <span class="group-form-label">Сетка:</span>
+                  <select class="settings-input" style="padding:0.2rem 0.3rem;font-size:0.7rem;" data-edit-cols="${g.id}">
+                    <option value="auto" ${g.cols === 'auto' ? 'selected' : ''}>Авто</option>
+                    <option value="1" ${g.cols === '1' ? 'selected' : ''}>1</option>
+                    <option value="2" ${g.cols === '2' ? 'selected' : ''}>2</option>
+                    <option value="3" ${g.cols === '3' ? 'selected' : ''}>3</option>
+                    <option value="4" ${g.cols === '4' ? 'selected' : ''}>4</option>
+					<option value="5" ${g.cols === '5' ? 'selected' : ''}>5</option>
+					<option value="6" ${g.cols === '6' ? 'selected' : ''}>6</option>
+					<option value="7" ${g.cols === '7' ? 'selected' : ''}>7</option>
+					<option value="8" ${g.cols === '8' ? 'selected' : ''}>8</option>
+					<option value="9" ${g.cols === '9' ? 'selected' : ''}>9</option>
+					<option value="10" ${g.cols === '10' ? 'selected' : ''}>10</option>
+					<option value="11" ${g.cols === '11' ? 'selected' : ''}>11</option>
+					<option value="12" ${g.cols === '12' ? 'selected' : ''}>12</option>
+					<option value="13" ${g.cols === '13' ? 'selected' : ''}>13</option>
+					<option value="14" ${g.cols === '14' ? 'selected' : ''}>14</option>
+					<option value="15" ${g.cols === '15' ? 'selected' : ''}>15</option>
+                  </select>
+                </div>
+                <div class="flex gap-2 mt-2">
+                  <button type="button" class="btn-create-group" style="padding:0.25rem 0.5rem;font-size:0.7rem;" data-save-group="${g.id}">Сохранить</button>
+                  <button type="button" class="group-delete-btn" style="padding:0.25rem 0.5rem;font-size:0.7rem;margin:0;" data-cancel-edit="${g.id}">Отмена</button>
+                </div>
+              </div>
+            </div>
+          `;
+        });
+      }
+
+      return html;
+    }
+
+    // ===== Модалка настроек (сворачивание серверов и категорий, массовое добавление, JSON, группы) =====
+    function renderSettingsModal(focusHost = null) {
+      const modalBody = document.getElementById('modalBody');
+      if (!modalBody) return;
+
+      let html = '';
+      if (modalActiveTab === 'servers') {
+        html = `
+          <div class="settings-section">
+            <div class="label">Добавить один сервер</div>
+            <div class="add-server-form">
+              <select id="groupSelectForServer" class="add-server-form-select">
+                <option value="">Без группы</option>
+                ${state.groups.map(g => `<option value="${g.id}">${g.name}</option>`).join('')}
+              </select>
+              <input type="text" id="hostInput" placeholder="host:port (например, 192.168.1.101:8085)" />
+              <input type="text" id="nameInput" placeholder="Имя сервера (необязательно)" />
+              <button type="button" id="addServerBtn">+ Добавить</button>
+            </div>
+          </div>
+
+          <div class="settings-section pt-2 border-t border-slate-800">
+            <div class="label">Массовое добавление (по одному host:port на строку, можно через запятую указать имя)</div>
+            <textarea id="bulkHostsInput" rows="2" placeholder="192.168.1.101:8085, Web-01&#10;192.168.1.102:8085, DB-Master" class="bulk-textarea w-full p-2 mb-2"></textarea>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <button type="button" id="bulkAddBtn" class="btn-emerald text-xs">Добавить список серверов</button>
+              <div class="flex items-center gap-2 text-xs">
+                <button type="button" id="expandAllSrvBtn" class="text-cyan-400 hover:underline cursor-pointer">Развернуть все</button>
+                <span class="text-slate-600">|</span>
+                <button type="button" id="collapseAllSrvBtn" class="text-slate-400 hover:underline cursor-pointer">Свернуть все</button>
+              </div>
+            </div>
+          </div>
+        `;
+
+        const serversToShow = focusHost
+        ? state.servers.filter(s => s.host === focusHost)
+        : state.servers;
+
+      if (focusHost) {
+        html += `<div class="mb-2.5"><button type="button" id="showAllModalServersBtn" class="text-xs text-cyan-400 hover:underline cursor-pointer">← Показать все серверы (${state.servers.length})</button></div>`;
+      }
+
+      for (const srv of serversToShow) {
+        const host = srv.host;
+        const sensors = state.sensorsByHost[host] || [];
+        const hostName = srv.name || host;
+        const visTotal = sensors.filter(s => isSensorVisible(host, s)).length;
+        const isSrvCollapsed = !focusHost && collapsedServers.has(host);
+
+        html += `<div class="srv-accordion">
+          <div class="srv-accordion-head" data-toggle-srv="${host}">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="chev ${isSrvCollapsed ? 'rotated' : ''}">▼</span>
+              <span class="font-semibold text-sm text-cyan-300 truncate">${hostName}</span>
+              <span class="text-xs font-mono-num text-slate-400 truncate">(${host})</span>
+              <span class="text-[11px] font-mono-num text-slate-500 hidden sm:inline">[${visTotal}/${sensors.length}]</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
+              <select class="settings-input" style="padding:0.15rem 0.3rem;font-size:0.68rem;max-width:120px;" data-group-of="${host}" title="Группа сервера">
+                <option value="" ${!srv.groupId ? 'selected' : ''}>Без группы</option>
+                ${state.groups.map(g => `<option value="${g.id}" ${srv.groupId === g.id ? 'selected' : ''}>${g.name}</option>`).join('')}
+              </select>
+              ${sensors.length > 0 ? `<button type="button" class="btn-cancel" data-apply-all="${host}" style="padding:0.2rem 0.5rem;font-size:0.68rem;color:#67e8f9;border-color:rgba(6,182,212,0.35);" title="Скопировать выбор датчиков на все остальные серверы">Копировать всем</button>` : ''}
+              <button type="button" class="btn-cancel" data-del-host="${host}" style="padding:0.2rem 0.5rem;font-size:0.68rem;background:rgba(244,63,94,0.15);border-color:rgba(244,63,94,0.35);color:#fb7185;">Удалить</button>
+            </div>
+          </div>
+          <div class="srv-accordion-body ${isSrvCollapsed ? 'collapsed' : ''}">`;
+
+        if (sensors.length === 0) {
+          html += `<div class="text-xs text-slate-500 py-1">Нет данных с сервера</div>`;
+        } else {
+          const byComp = {};
+          sensors.forEach(s => {
+            const t = COMP_ORDER.includes(s.componentType) ? s.componentType : 'other';
+            (byComp[t] = byComp[t] || []).push(s);
+          });
+
+          COMP_ORDER.forEach(type => {
+            const list = byComp[type];
+            if (!list || !list.length) return;
+            const visCount = list.filter(s => isSensorVisible(host, s)).length;
+            const allSel = visCount === list.length;
+            const someSel = visCount > 0 && visCount < list.length;
+            const compKey = `${host}|${type}`;
+            const isCompCollapsed = collapsedComps.has(compKey);
+
+            html += `<div class="comp-accordion">
+              <div class="comp-accordion-head" data-toggle-comp="${compKey}">
+                <div class="flex items-center gap-2">
+                  <span class="chev ${isCompCollapsed ? 'rotated' : ''}">▼</span>
+                  <span>${COMP_ICON[type] || ''} ${COMP_LABEL[type]}</span>
+                </div>
+                <span class="font-mono-num text-[11px] ${visCount > 0 ? 'text-cyan-300' : 'text-slate-500'}">${visCount} / ${list.length}</span>
+              </div>
+              <div class="comp-accordion-body ${isCompCollapsed ? 'collapsed' : ''}">
+                <div class="sensor-picker">
+                  <div class="sensor-row-input" data-comp-type="${type}" data-host="${host}">
+                    <input type="checkbox" class="master-checkbox" ${allSel ? 'checked' : ''} ${someSel ? 'data-indeterminate="1"' : ''}>
+                    <span class="label font-medium text-cyan-300">${allSel ? 'Снять все' : 'Выбрать все'}</span>
+                  </div>`;
+
+            list.forEach(s => {
+              const k = sensorKey(host, s);
+              const on = isSensorVisible(host, s);
+              const valPreview = typeof s.value === 'number'
+                ? (Math.abs(s.value) >= 100 ? s.value.toFixed(0) : s.value.toFixed(1)) + (s.unit ? ' ' + s.unit : '')
+                : '';
+              html += `<div class="sensor-row-input ${on ? 'selected' : ''}" data-sensor-key="${k}" data-host="${host}">
+                <input type="checkbox" class="sensor-check" ${on ? 'checked' : ''}>
+                <span class="label">${s.name}</span>
+                <span class="label sub">${s.group}${valPreview ? ' · ' + valPreview : ''}</span>
+              </div>`;
+            });
+
+            html += `</div></div></div>`;
+          });
+        }
+
+        html += `</div></div>`;
+      }
+      } else {
+        html = renderGroupsTab();
+      }
+
+      modalBody.innerHTML = html;
+      modalBody.querySelectorAll('.master-checkbox[data-indeterminate="1"]').forEach(cb => { cb.indeterminate = true; });
+
+      // Сворачивание сервера
+      modalBody.querySelectorAll('[data-toggle-srv]').forEach(head => {
+        head.addEventListener('click', () => {
+          const h = head.dataset.toggleSrv;
+          if (collapsedServers.has(h)) collapsedServers.delete(h);
+          else collapsedServers.add(h);
+          renderSettingsModal(focusHost);
+        });
+      });
+
+      // Сворачивание категории внутри сервера
+      modalBody.querySelectorAll('[data-toggle-comp]').forEach(head => {
+        head.addEventListener('click', () => {
+          const ck = head.dataset.toggleComp;
+          if (collapsedComps.has(ck)) collapsedComps.delete(ck);
+          else collapsedComps.add(ck);
+          renderSettingsModal(focusHost);
+        });
+      });
+
+      // Развернуть / свернуть все серверы
+      document.getElementById('expandAllSrvBtn')?.addEventListener('click', () => {
+        collapsedServers.clear();
+        renderSettingsModal(focusHost);
+      });
+      document.getElementById('collapseAllSrvBtn')?.addEventListener('click', () => {
+        state.servers.forEach(s => collapsedServers.add(s.host));
+        renderSettingsModal(focusHost);
+      });
+
+      // Копировать фильтр всем
+      modalBody.querySelectorAll('[data-apply-all]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          applyFilterToAllServers(btn.dataset.applyAll);
+          renderSettingsModal(focusHost);
+        });
+      });
+
+      document.getElementById('showAllModalServersBtn')?.addEventListener('click', () => renderSettingsModal(null));
+
+      modalBody.querySelectorAll('[data-del-host]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const host = btn.dataset.delHost;
+          if (!confirm('Удалить сервер ' + host + '?')) return;
+          state.servers = state.servers.filter(s => s.host !== host);
+          delete state.sensorsByHost[host];
+          delete state.historyByHost[host];
+          delete state.lastSeenByHost[host];
+          delete state.lastStatusByHost[host];
+          Object.keys(state.pins).forEach(k => { if (k.startsWith(host + '|')) delete state.pins[k]; });
+          if (state.currentHost === host) {
+            state.currentHost = state.servers[0]?.host || '';
+            closeServerDrawer();
+          }
+          saveState();
+          populateServerSelector();
+          renderMain();
+          renderSettingsModal(null);
+        });
+      });
+
+      document.getElementById('addServerBtn')?.addEventListener('click', () => {
+        const groupSelect = document.getElementById('groupSelectForServer');
+        const hostInput = document.getElementById('hostInput');
+        const nameInput = document.getElementById('nameInput');
+        const host = (hostInput.value || '').trim();
+        const name = (nameInput.value || '').trim() || host;
+        const groupId = groupSelect ? groupSelect.value : '';
+        if (!host || !host.includes(':')) { alert('Укажите адрес в формате host:port'); return; }
+        if (state.servers.some(s => s.host === host)) { alert('Сервер уже добавлен'); return; }
+        const newServer = { host, name };
+        if (groupId) newServer.groupId = groupId;
+        state.servers.push(newServer);
+        saveState();
+        logIncident('info', host, `Добавлен узел «${name}»`);
+        populateServerSelector();
+        fetchSensors(host).then(s => {
+          state.sensorsByHost[host] = s;
+          state.lastSeenByHost[host] = Date.now();
+          recordHostHistory(host, s);
+          renderMain();
+          renderSettingsModal(focusHost);
+        }).catch(() => renderMain());
+        hostInput.value = '';
+        nameInput.value = '';
+      });
+
+      document.getElementById('bulkAddBtn')?.addEventListener('click', () => {
+        const groupSelect = document.getElementById('groupSelectForServer');
+        const ta = document.getElementById('bulkHostsInput');
+        const lines = (ta.value || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const groupId = groupSelect.value || '';
+        let added = 0;
+        lines.forEach(line => {
+          const parts = line.split(',');
+          const host = (parts[0] || '').trim();
+          const name = (parts[1] || '').trim() || host;
+          if (host && host.includes(':') && !state.servers.some(s => s.host === host)) {
+            const newServer = { host, name };
+            if (groupId) newServer.groupId = groupId;
+            state.servers.push(newServer);
+            fetchSensors(host).then(s => {
+              state.sensorsByHost[host] = s;
+              state.lastSeenByHost[host] = Date.now();
+              recordHostHistory(host, s);
+              renderMain();
+            }).catch(() => {});
+            added++;
+          }
+        });
+        if (added > 0) {
+          saveState();
+          logIncident('info', 'cluster', `Массово добавлено серверов: ${added}`);
+          populateServerSelector();
+          renderMain();
+          renderSettingsModal(focusHost);
+          ta.value = '';
+        } else {
+          alert('Новых корректных адресов (host:port) не найдено');
+        }
+      });
+
+      modalBody.querySelectorAll('.sensor-row-input[data-comp-type] .master-checkbox').forEach(cb => {
+        cb.addEventListener('change', e => {
+          const row = cb.closest('.sensor-row-input');
+          const type = row.dataset.compType;
+          const host = row.dataset.host;
+          const list = (state.sensorsByHost[host] || []).filter(s => (COMP_ORDER.includes(s.componentType) ? s.componentType : 'other') === type);
+          list.forEach(s => { state.selection[sensorKey(host, s)] = { on: e.target.checked }; });
+          saveState();
+          renderSettingsModal(focusHost);
+          renderMain();
+          if (isDrawerOpen && state.currentHost === host) renderDrawerContent();
+        });
+      });
+
+      modalBody.querySelectorAll('.sensor-row-input[data-sensor-key] .sensor-check').forEach(cb => {
+        cb.addEventListener('change', e => {
+          const row = cb.closest('.sensor-row-input');
+          const host = row.dataset.host;
+          state.selection[row.dataset.sensorKey] = { on: e.target.checked };
+          saveState();
+          renderSettingsModal(focusHost);
+          renderMain();
+          if (isDrawerOpen && state.currentHost === host) renderDrawerContent();
+        });
+      });
+      // ===== Обработчики вкладки «Группы» =====
+      document.getElementById('createGroupBtn')?.addEventListener('click', () => {
+        const nameInput = document.getElementById('newGroupName');
+        const colorSel = document.getElementById('newGroupColor');
+        const colsSel = document.getElementById('newGroupCols');
+        const name = (nameInput.value || '').trim();
+        if (!name) { alert('Укажите имя группы'); return; }
+        if (state.groups.length >= 5) { alert('Максимум 5 групп'); return; }
+        state.groups.push({
+          id: 'g' + Date.now().toString(36),
+          name,
+          color: colorSel.value || 'cyan',
+          cols: colsSel.value || 'auto'
+        });
+        saveState();
+        logIncident('info', 'cluster', `Создана группа «${name}»`);
+        renderSettingsModal(focusHost);
+        renderMain();
+      });
+
+      modalBody.querySelectorAll('[data-edit-group]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const box = document.getElementById('group-edit-' + btn.dataset.editGroup);
+          if (box) box.classList.toggle('hidden');
+        });
+      });
+
+      modalBody.querySelectorAll('[data-cancel-edit]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const box = document.getElementById('group-edit-' + btn.dataset.cancelEdit);
+          if (box) box.classList.add('hidden');
+        });
+      });
+
+      modalBody.querySelectorAll('[data-save-group]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.saveGroup;
+          const g = state.groups.find(x => x.id === id);
+          if (!g) return;
+          const colorSel = modalBody.querySelector(`[data-edit-color="${id}"]`);
+          const colsSel = modalBody.querySelector(`[data-edit-cols="${id}"]`);
+          if (colorSel) g.color = colorSel.value;
+          if (colsSel) g.cols = colsSel.value;
+          saveState();
+          renderSettingsModal(focusHost);
+          renderMain();
+        });
+      });
+
+      modalBody.querySelectorAll('[data-del-group]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.delGroup;
+          const g = state.groups.find(x => x.id === id);
+          if (!g) return;
+          if (!confirm(`Удалить группу «${g.name}»? Серверы останутся без группы.`)) return;
+          state.groups = state.groups.filter(x => x.id !== id);
+          state.servers.forEach(s => { if (s.groupId === id) s.groupId = ''; });
+          saveState();
+          logIncident('info', 'cluster', `Удалена группа «${g.name}»`);
+          renderSettingsModal(focusHost);
+          renderMain();
+        });
+      });
+
+      // Перенос сервера в группу из аккордеона
+      modalBody.querySelectorAll('[data-group-of]').forEach(sel => {
+        sel.addEventListener('change', () => {
+          const srv = state.servers.find(s => s.host === sel.dataset.groupOf);
+          if (!srv) return;
+          srv.groupId = sel.value || '';
+          saveState();
+          renderMain();
+        });
+      });
+
+      // Глобальные настройки сетки
+      document.getElementById('defaultColsSel')?.addEventListener('change', (e) => {
+        const v = e.target.value;
+        state.gridSettings.defaultCols = v === 'auto' ? 'auto' : Math.max(1, Math.min(6, parseInt(v, 10) || 4));
+        saveState();
+        renderMain();
+      });
+      document.getElementById('groupColsSel')?.addEventListener('change', (e) => {
+        const v = e.target.value;
+        state.gridSettings.groupCols = v === 'auto' ? 'auto' : Math.max(1, Math.min(4, parseInt(v, 10) || 2));
+        saveState();
+        renderMain();
+      });
+      document.getElementById('compactChk')?.addEventListener('change', (e) => {
+        state.gridSettings.compact = Boolean(e.target.checked);
+        document.getElementById('boardContainer')?.classList.toggle('grid-compact', state.gridSettings.compact);
+        saveState();
+        renderMain();
+      });
+    }
+
+    // ===== Экспорт и импорт JSON =====
+    function exportConfigJson() {
+      const payload = {
+        version: 8,
+        exportedAt: new Date().toISOString(),
+        servers: state.servers,
+        selection: state.selection,
+        pins: state.pins
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `servers-monitor-config-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      logIncident('info', 'config', 'Экспортирован JSON-конфиг серверов и датчиков');
+    }
+
+    function importConfigJson(file) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(String(reader.result || ''));
+          if (!Array.isArray(data.servers) || data.servers.length === 0) {
+            alert('Некорректный формат файла: отсутствует список servers');
+            return;
+          }
+          state.servers = data.servers.filter(s => s && s.host).map(s => ({
+            host: String(s.host).trim(),
+            name: String(s.name || s.host).trim(),
+            active: Boolean(s.active)
+          }));
+          if (data.selection && typeof data.selection === 'object') {
+            state.selection = data.selection;
+          }
+          state.pins = (data.pins && typeof data.pins === 'object') ? data.pins : {};
+          state.currentHost = (state.servers.find(s => s.active) || state.servers[0]).host;
+          saveState();
+          populateServerSelector();
+          renderMain();
+          renderSettingsModal(null);
+          refreshAll();
+          logIncident('ok', 'config', `Импортирован конфиг (${state.servers.length} серверов)`);
+        } catch (err) {
+          alert('Ошибка чтения JSON: ' + err.message);
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function closeModal() {
+      document.getElementById('overlay')?.classList.remove('active');
+      document.body.classList.remove('no-scroll');
+    }
+
+    function openModal(focusHost = null) {
+      document.getElementById('overlay')?.classList.add('active');
+      document.body.classList.add('no-scroll');
+      renderSettingsModal(focusHost);
+    }
+
+    // ===== Опрос всех серверов =====
+    async function refreshAll() {
+      nowTick = Date.now();
+      await Promise.all(state.servers.map(async srv => {
+        try {
+          const s = await fetchSensors(srv.host);
+          state.sensorsByHost[srv.host] = s;
+          state.lastSeenByHost[srv.host] = Date.now();
+          recordHostHistory(srv.host, s);
+        } catch (e) {
+          state.sensorsByHost[srv.host] = [];
+        }
+        const m = getServerMetrics(srv.host);
+        trackStatusTransitions(srv.host, m.status, m.maxTemp);
+      }));
+      renderMain();
+      if (isDrawerOpen) renderDrawerContent();
+    }
+
+    function restartAutoRefresh() {
+      if (refreshTimer) clearInterval(refreshTimer);
+      if (autoRefreshMs > 0) refreshTimer = setInterval(refreshAll, autoRefreshMs);
+    }
+
+    // ===== События UI =====
+    document.getElementById('serverSelectBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('serverSelectList')?.classList.toggle('open');
+      document.getElementById('incidentPopover')?.classList.remove('open');
+    });
+
+    document.getElementById('incidentBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('incidentPopover')?.classList.toggle('open');
+      document.getElementById('serverSelectList')?.classList.remove('open');
+    });
+
+    document.getElementById('clearIncidentsBtn')?.addEventListener('click', () => {
+      incidents.length = 0;
+      renderIncidents();
+    });
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('serverSelectWrap');
+      if (wrap && !wrap.contains(e.target)) document.getElementById('serverSelectList')?.classList.remove('open');
+
+      const pop = document.getElementById('incidentPopover');
+      const incBtn = document.getElementById('incidentBtn');
+      if (pop && incBtn && !pop.contains(e.target) && !incBtn.contains(e.target)) {
+        pop.classList.remove('open');
+      }
+    });
+
+    document.getElementById('openSettingsBtn')?.addEventListener('click', () => openModal(null));
+
+    // Переключение вкладок модалки настроек
+    document.querySelectorAll('[data-modal-tab]').forEach(tab => {
+      tab.addEventListener('click', () => {
+        modalActiveTab = tab.dataset.modalTab;
+        document.querySelectorAll('[data-modal-tab]').forEach(t => t.classList.toggle('active', t.dataset.modalTab === modalActiveTab));
+        renderSettingsModal(null);
+      });
+    });
+    document.getElementById('closeBtn')?.addEventListener('click', closeModal);
+    document.getElementById('cancelBtn')?.addEventListener('click', closeModal);
+    document.getElementById('saveBtn')?.addEventListener('click', () => { saveState(); closeModal(); });
+
+    document.getElementById('exportJsonBtn')?.addEventListener('click', exportConfigJson);
+    document.getElementById('importJsonBtn')?.addEventListener('click', () => {
+      document.getElementById('importJsonFile')?.click();
+    });
+    document.getElementById('importJsonFile')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) importConfigJson(file);
+      e.target.value = '';
+    });
+
+    document.getElementById('drawerCloseBtn')?.addEventListener('click', closeServerDrawer);
+    document.getElementById('drawerSensorsBody')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.pin-btn');
+      if (!btn) return;
+      e.stopPropagation();
+      const k = btn.dataset.pinKey;
+      if (!k) return;
+      if (state.pins[k]) delete state.pins[k];
+      else state.pins[k] = true;
+      saveState();
+      renderDrawerContent();
+      renderMain();
+    });
+    document.getElementById('drawerSearch')?.addEventListener('input', (e) => {
+      drawerSearchQ = e.target.value || '';
+      renderDrawerContent();
+    });
+    document.getElementById('drawerBackdrop')?.addEventListener('click', closeServerDrawer);
+    document.getElementById('drawerSettingsBtn')?.addEventListener('click', () => openModal(state.currentHost));
+    document.getElementById('drawerRenameBtn')?.addEventListener('click', () => {
+      const srv = state.servers.find(s => s.host === state.currentHost);
+      if (!srv) return;
+      const next = prompt('Новое имя для сервера ' + srv.host + ':', srv.name || srv.host);
+      if (next !== null && next.trim()) {
+        srv.name = next.trim();
+        saveState();
+        populateServerSelector();
+        renderMain();
+        renderDrawerContent();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (document.getElementById('overlay')?.classList.contains('active')) closeModal();
+        else if (isDrawerOpen) closeServerDrawer();
+        else document.getElementById('incidentPopover')?.classList.remove('open');
+      }
+    });
+
+    document.getElementById('refreshBtn')?.addEventListener('click', async () => {
+      const btn = document.getElementById('refreshBtn');
+      if (btn) btn.textContent = '…';
+      await refreshAll();
+      if (btn) btn.textContent = '↻';
+    });
+
+    document.querySelectorAll('.interval-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.interval-btn').forEach(b => {
+          b.className = 'interval-btn px-2 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200 cursor-pointer';
+        });
+        btn.className = 'interval-btn px-2 py-1 rounded-md font-medium bg-cyan-500/20 text-cyan-300 cursor-pointer';
+        autoRefreshMs = parseInt(btn.dataset.interval, 10);
+        restartAutoRefresh();
+      });
+    });
+
+    document.getElementById('nocSearch')?.addEventListener('input', (e) => {
+      nocSearch = e.target.value || '';
+      renderMain();
+    });
+
+    document.getElementById('nocSort')?.addEventListener('change', (e) => {
+      nocSort = e.target.value;
+      renderMain();
+    });
+
+    document.querySelectorAll('.noc-filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.noc-filter-btn').forEach(b => {
+          b.className = 'noc-filter-btn px-2 py-1 rounded-md font-medium text-slate-400 hover:text-slate-200 cursor-pointer';
+        });
+        btn.className = 'noc-filter-btn px-2 py-1 rounded-md font-medium bg-cyan-500/20 text-cyan-300 cursor-pointer';
+        nocFilter = btn.dataset.filter;
+        renderMain();
+      });
+    });
+
+    function init() {
+      migrateStorage();
+      loadState();
+      populateServerSelector();
+      renderMain();
+      if (state.servers.length > 0) refreshAll();
+      restartAutoRefresh();
+      // Каждую секунду обновляем счётчик «Не отвечает X мин» для офлайн-узлов
+      tickTimer = setInterval(() => {
+        nowTick = Date.now();
+        if (state.servers.some(s => !(state.sensorsByHost[s.host] || []).length && state.lastSeenByHost[s.host])) {
+          renderMain();
+        }
+      }, 1000);
+    }
+
+    init();
+  </script>
+</body>
+</html>
